@@ -1,6 +1,7 @@
 #include "clocklab.h"
 
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "driver/gpio.h"
@@ -46,8 +47,8 @@
 
 static const char *TAG = "clocklab";
 
-#define LAB_FORMAT      5
-#define CYCLES          48       /* 48 x 2 h = 4 days, or until the battery reaches LOW_MV */
+#define LAB_FORMAT      6
+#define CYCLES          12       /* 12 x 4 x 1 h = 2 days, or until the battery reaches LOW_MV */
 #define REF_TRIES       3
 #define LOW_MV          3500
 #define PIN_BOOT        GPIO_NUM_0
@@ -70,7 +71,15 @@ typedef struct {
     uint32_t awake_s;
     uint32_t awake_every;    /* stay awake awake_ms after every this many sleeps (0 = never) */
     uint32_t awake_ms;
+    uint8_t mode;            /* MODE_*: what else is powered during the block */
 } block_t;
+
+enum {
+    MODE_NONE,               /* as the watch firmware: no temperature sensor driver */
+    MODE_TS_IDLE,            /* temperature sensor driver installed, never read */
+    MODE_TS_READ,            /* installed and read at every awake spell (format 5) */
+    MODE_RTC_PERIPH,         /* no sensor; RTC_PERIPH power domain forced on in sleep */
+};
 
 /* Format 5 - multi-day. Format 4 (cold pack, 3..27 C on the PMIC die) gave about +4 ppm/C, but one
  * block broke the line and run-to-run shifts of ~70 ppm at room temperature are as large as the
@@ -83,8 +92,15 @@ typedef struct {
  * -7526 ppm (sd 45 ppm over 21 blocks, about the network-time endpoint noise). This run checks
  * that constant over long, watch-like blocks: 30 s sleeps with a 5 s awake spell every 10 min, in
  * 2 h blocks (longer blocks shrink the endpoint noise), with the PMIC die temperature logged. */
+/* Format 6 - A/B. Format 5 (temperature sensor driver installed and read) ran at -7020 ppm,
+ * sd 20 over 26 x 2 h blocks, against -7445..-7570 in every earlier run without that driver: a
+ * ~480 ppm shift from the firmware, not the board. This run rotates four configurations in 1 h
+ * blocks (same 30 s sleeps, 5 s awake every 20) so drift and temperature hit all of them alike. */
 static const block_t BLOCKS[] = {
-    {"P30", 240, 30000, 0, 20, 5000},   /* 2 h: 240 x 30 s, 5 s awake every 20 sleeps */
+    {"NONE", 120, 30000, 0, 20, 5000, MODE_NONE},
+    {"TSIDLE", 120, 30000, 0, 20, 5000, MODE_TS_IDLE},
+    {"TSREAD", 120, 30000, 0, 20, 5000, MODE_TS_READ},
+    {"RTCPER", 120, 30000, 0, 20, 5000, MODE_RTC_PERIPH},
 };
 #define NBLOCKS ((int)(sizeof(BLOCKS) / sizeof(BLOCKS[0])))
 
@@ -103,12 +119,42 @@ typedef struct {
 } rec_t;
 
 static temperature_sensor_handle_t s_tsens;
+static bool s_read_tsens;                /* false: leave the installed sensor alone (MODE_TS_IDLE) */
+static bool s_rtc_periph_on;
+
+static void tsens_install(bool on)
+{
+    if (on && !s_tsens) {
+        temperature_sensor_config_t tc = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
+        if (temperature_sensor_install(&tc, &s_tsens) != ESP_OK) {
+            s_tsens = NULL;
+            ESP_LOGW(TAG, "ESP32 temperature sensor unavailable");
+        }
+    } else if (!on && s_tsens) {
+        temperature_sensor_uninstall(s_tsens);
+        s_tsens = NULL;
+    }
+}
+
+static void set_mode(uint8_t mode)
+{
+    tsens_install(mode == MODE_TS_IDLE || mode == MODE_TS_READ);
+    s_read_tsens = mode == MODE_TS_READ;
+    bool rp = mode == MODE_RTC_PERIPH;
+    if (rp != s_rtc_periph_on) {
+        esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, rp ? ESP_PD_OPTION_ON : ESP_PD_OPTION_OFF);
+        if (!rp) {
+            esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_AUTO);   /* back to the default */
+        }
+        s_rtc_periph_on = rp;
+    }
+}
 
 /* ESP32 on-die temperature in 0.1 degC; the sensor is powered only for the reading. */
 static int16_t esp_temp_c10(void)
 {
     float c = 0;
-    if (!s_tsens || temperature_sensor_enable(s_tsens) != ESP_OK) {
+    if (!s_tsens || !s_read_tsens || temperature_sensor_enable(s_tsens) != ESP_OK) {
         return -999;
     }
     esp_err_t e = temperature_sensor_get_celsius(s_tsens, &c);
@@ -197,8 +243,10 @@ static void print_results(void)
         if (r.n_ok) {
             printf(", %+7.0f ppm of sleep time, %+8.1f ms per sleep", err / (double)r.s_us * 1e6, err / r.n_ok / 1000);
         }
-        printf(") sleeps %" PRIu32 " ok %" PRIu32 " rejected, PMIC %.1f C avg, ESP32 %.1f C avg", r.n_ok, r.n_rej,
-               r.t_avg / 10.0, r.e_avg / 10.0);
+        printf(") sleeps %" PRIu32 " ok %" PRIu32 " rejected, PMIC %.1f C avg", r.n_ok, r.n_rej, r.t_avg / 10.0);
+        if (r.e_avg != -999) {
+            printf(", ESP32 %.1f C avg", r.e_avg / 10.0);
+        }
         if (r.rtc0_s && r.rtc1_s) {
             /* UTC at each RTC rollover, from the nearest network reference across awake-only gaps. */
             double u0 = (double)r.ref0_utc + (double)(r.rtc0_mono - r.ref0_mono);
@@ -207,6 +255,26 @@ static void print_results(void)
             printf("; RTC %+7.1f ms (%+5.1f ppm)", rtc_err / 1000, rtc_err / (u1 - u0) * 1e6);
         }
         printf("\n");
+    }
+    /* Per configuration: mean and spread of the sleep-time error. */
+    for (int b = 0; b < NBLOCKS; b++) {
+        double sum = 0, sq = 0;
+        int k = 0;
+        for (int i = 0; i < n; i++) {
+            rec_t r;
+            if (!rec_get(i, &r) || r.block != b || !r.s_us) {
+                continue;
+            }
+            double ppm = ((double)(r.ref1_mono - r.ref0_mono) - (double)(r.ref1_utc - r.ref0_utc)) / (double)r.s_us * 1e6;
+            sum += ppm;
+            sq += ppm * ppm;
+            k++;
+        }
+        if (k) {
+            double m = sum / k, var = k > 1 ? (sq - k * m * m) / (k - 1) : 0;
+            printf("LAB summary %-6s %2d blocks: %+8.1f ppm of sleep time, sd %.1f\n", BLOCKS[b].name, k, m,
+                   var > 0 ? sqrt(var) : 0);
+        }
     }
     printf("=== END CLOCKLAB ===\n");
     fflush(stdout);
@@ -266,6 +334,7 @@ static bool run_block(int cycle, int b)
     const block_t *bl = &BLOCKS[b];
     rec_t r = {.format = LAB_FORMAT, .variant = VARIANT, .cycle = (uint8_t)cycle, .block = (uint8_t)b,
                .req_ms = bl->sleep_ms};
+    set_mode(bl->mode);
     ESP_LOGI(TAG, "cycle %d block %s: reference", cycle, bl->name);
     if (!reference(&r.ref0_utc, &r.ref0_mono)) {
         return false;
@@ -294,11 +363,9 @@ static bool run_block(int cycle, int b)
             light_sleep_ms(bl->sleep_ms, &r);
             if (bl->awake_every && (i + 1) % bl->awake_every == 0) {
                 int16_t et = esp_temp_c10(), tt = axp_die_temp_c10();   /* before the spell: no self-heating */
-                if (et != -999) {
-                    esum += et;
-                    tsum += tt;
-                    r.n_temp++;
-                }
+                esum += et != -999 ? et : 0;
+                tsum += tt;
+                r.n_temp++;
                 vTaskDelay(pdMS_TO_TICKS(bl->awake_ms));     /* like a screen wake */
             }
             if (esp_timer_get_time() > next_check) {
@@ -314,7 +381,7 @@ static bool run_block(int cycle, int b)
     r.t1 = axp_die_temp_c10();
     r.e1 = esp_temp_c10();
     if (r.n_temp) {
-        r.e_avg = (int16_t)(esum / r.n_temp);
+        r.e_avg = s_read_tsens ? (int16_t)(esum / r.n_temp) : -999;
         r.t_avg = (int16_t)(tsum / r.n_temp);
     }
     if (!reference(&r.ref1_utc, &r.ref1_mono)) {
@@ -350,11 +417,6 @@ void clocklab_run(i2c_master_bus_handle_t bus)
     touch_sleep_only(bus);
     s_rtc = pcf_init(bus);
     axp_die_temp_c10();                              /* enables the ADC channel; first reading is invalid */
-    temperature_sensor_config_t tc = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
-    if (temperature_sensor_install(&tc, &s_tsens) != ESP_OK) {
-        s_tsens = NULL;
-        ESP_LOGW(TAG, "ESP32 temperature sensor unavailable");
-    }
     gpio_config_t boot = {.pin_bit_mask = BIT64(PIN_BOOT), .mode = GPIO_MODE_INPUT, .pull_up_en = 1};
     gpio_config(&boot);
 
