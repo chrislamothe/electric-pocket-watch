@@ -339,3 +339,23 @@ Run 2 (1.75C, RC_SLOW):
 2,2,1,4,HOUR,1,0,3600000,3600000179,1795410074431632,38621614739,1795413649437929,42230899328,0,0,0,0,4018,4026
 2,2,1,5,3HOUR,1,0,10800000,10800000127,1795413658134034,42239650004,1795424388254103,53047749230,0,0,0,0,4015,4013
 ```
+
+## Lab runs 5 and 6 (2026-11-26 .. 11-29, 1.75C, RC_FAST/256)
+
+**Run 5 (lab 0.15.10, format 5, cold pack):** six 2 h blocks of 30 s sleeps, PMIC die 3..27 C.
+Sleep-time error -7570, -7566, -7557, -7512, -7477, -7516 ppm. The first five fit about +5 ppm/C
+(residual within 8 ppm); the last breaks the line (fit on all six: +3.8 ppm/C, residual sd 19).
+
+**Run 6 (lab 0.15.10, format 5, indoors, 52 h):** 26 identical 2 h blocks with the ESP32
+temperature-sensor driver installed and read at every awake spell.
+- Mean -7020.4 ppm, sd 20.4 (1.8 s/day), range -7065..-6965.
+- No correlation with either sensor over the small range seen (ESP32 18..20 C, PMIC 27..28.5 C).
+- Correcting each block with the mean of the previous 24 h leaves sd 11.5 ppm, max 31 ppm.
+- The ESP32 sensor reads in 1 C steps.
+
+**Finding [measured, cause unconfirmed]:** -7020 ppm is about 480 ppm away from every earlier run
+(-7445..-7570), none of which installed the temperature-sensor driver. On the ESP32-S3,
+`temperature_sensor_install` calls `temperature_sensor_power_acquire()`, and each read enables the
+RC_FAST digital clock. Lab format 6 (0.15.11) rotates none / installed / read / RTC_PERIPH-on in 1 h
+blocks to test this. The watch firmware does not use the sensor, so its constant is the
+"none" figure.
