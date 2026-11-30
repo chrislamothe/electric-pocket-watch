@@ -359,3 +359,37 @@ temperature-sensor driver installed and read at every awake spell.
 RC_FAST digital clock. Lab format 6 (0.15.11) rotates none / installed / read / RTC_PERIPH-on in 1 h
 blocks to test this. The watch firmware does not use the sensor, so its constant is the
 "none" figure.
+
+## v0.16.0 clock layer (2026-11-30)
+
+Decision [owner, 2026-11-29]: stop characterisation; build the clock on the measured facts and
+validate on the watch firmware itself. Rationale: run 6 showed the sleep-clock error depends on
+the firmware configuration (~480 ppm with the temperature-sensor driver), so a lab constant can only
+be a starting point and every record must be tied to the configuration that produced it.
+
+What changed against section 6 (gap analysis):
+
+| Gap | v0.16.0 |
+|---|---|
+| Online adaptive learning | Removed. Record changes only by held-out promotion, opt-in ("Auto-calibrate", off). |
+| Single additive ppm, no exact inverse / carry | `cm_sleep_correction_us`: T - B = -B e / (1 + e), remainder carried; host-tested. |
+| Sleep-length dependence | 1.75C sleeps capped at 30 s (measured constant regime, runs 1/3/4). |
+| `M_before` in prepare | `clock_light_sleep()` stamps esp_timer adjacent to `esp_light_sleep_start()`. |
+| No uncertainty | Anchor carries uncertainty + `known`; faces show "approx." when unknown or > 60 s. |
+| No versioned record | `cm_cal_t`: version, configuration fingerprint (board, slow clock, cap, IDF, firmware minor), state, sealed. |
+| Silent daily sync | Off by default ("Daily sync"); runs only with the screen off. Boot sync kept (sets the clock after power-on). |
+| Retained time unverified | Sealed RTC-memory record, gap <= 10 min, uncertainty grown by 1 % of the gap + 1 s. |
+| Mutex across sleep | Handshake: sleep refused only while the service is in an RTC transaction; no lock held in sleep. |
+| SNTP applied in the network task | Measurement posted to the service; the network task waits for applied/persisted. |
+| Hourly 1.3 s RTC poll | Removed; RTC read only on display wakes (coarse before the first frame, edge refine after). |
+| No pure model / host tests | `main/clock_model.c`, `tests/host` (41 checks), CI job gating the Pages deploy. |
+
+Calibration lifecycle (1.75C): default record -7480 ppm, sd 60 ppm, CANDIDATE. Every network or
+manual reference closes an interval; intervals with >= 2 h asleep are checked against the record
+(bound = 2 sd x sleep + 20 ppm x awake + both reference uncertainties). Two consecutive passes
+qualify it; a fail returns it to CANDIDATE. With Auto-calibrate on, a fail triggers a fit of up to 8
+past intervals; it replaces the record only if it predicts the newest interval (not in the fit)
+better. History of the last 32 references (NVS) is printed as CLOCKHIST lines with the USB log.
+
+Still open: offline record loading over USB (not built; auto-calibration covers it), measured
+battery cost of the 30 s cap (estimated < 0.1 mAh/day), on-watch acceptance per board (Phase 4).
