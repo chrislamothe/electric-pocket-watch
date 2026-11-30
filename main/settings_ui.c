@@ -10,6 +10,11 @@
  *             │             ├─ Set time now
  *             │             ├─ Open Wi-Fi: On/Off
  *             │             └─ Forget network
+ *             ├─ Time ──────┬─ status block (source, accuracy, calibration, last check) - live
+ *             │             ├─ Sync now
+ *             │             ├─ Set by hand ── +-1 day / hour / minute, seconds to :00 now
+ *             │             ├─ Daily sync: Off/On (screen off only)
+ *             │             ├─ Auto-calibrate: Off/On, Reset calibration (1.75C: no RTC chip)
  *             ├─ Display ───┬─ Brightness: 20..100 %
  *             │             ├─ Screen on: 5/10/20/30 s / always
  *             │             ├─ On while charging
@@ -27,6 +32,7 @@
 #include "settings_ui.h"
 #include "touch.h"
 #include "clock.h"
+#include "clock_rtc.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,7 +64,7 @@ static const char *TAG = "settings_ui";
 #define COL_GOOD    0x7FB069
 #define COL_BAD     0xD9734E
 
-typedef enum { PAGE_MAIN, PAGE_WIFI, PAGE_DISPLAY, PAGE_SYSTEM } page_t;
+typedef enum { PAGE_MAIN, PAGE_WIFI, PAGE_DISPLAY, PAGE_SYSTEM, PAGE_TIME, PAGE_SETTIME } page_t;
 typedef enum { JOB_SYNC } job_type_t;
 
 typedef struct {
@@ -75,6 +81,7 @@ static lv_obj_t *s_status;          /* bottom status line */
 static lv_obj_t *s_list;
 static lv_obj_t *s_wifi_info;       /* live status block on the Wi-Fi page */
 static lv_obj_t *s_wifi_sub;        /* second line of the Wi-Fi item on the main page */
+static lv_obj_t *s_time_info;       /* live block on the Time and Set-by-hand pages */
 static lv_timer_t *s_refresh;
 static page_t s_page;
 static QueueHandle_t s_jobs;
@@ -103,6 +110,7 @@ static void forget_panel(void)
     s_list = NULL;
     s_wifi_info = NULL;
     s_wifi_sub = NULL;
+    s_time_info = NULL;
 }
 
 /* ---------------------------------------------------------------- status text */
@@ -185,10 +193,28 @@ static void wifi_details(char *buf, size_t len)
     }
 }
 
+static void time_details(char *buf, size_t len)
+{
+    if (s_page == PAGE_SETTIME) {
+        struct tm tm;
+        if (clock_local(&tm)) {
+            strftime(buf, len, "%a %Y-%m-%d\n%H:%M:%S", &tm);
+        } else {
+            snprintf(buf, len, "Not set\nPress a +/- item to start");
+        }
+        return;
+    }
+    clock_summary(buf, len);
+}
+
 static void refresh_cb(lv_timer_t *t)
 {
     (void)t;
-    char buf[200];
+    char buf[400];
+    if (s_time_info) {
+        time_details(buf, sizeof(buf));
+        lv_label_set_text(s_time_info, buf);
+    }
     if (s_wifi_info) {
         wifi_details(buf, sizeof(buf));
         lv_label_set_text(s_wifi_info, buf);
@@ -410,6 +436,49 @@ static void on_to_main(lv_event_t *e)     { (void)e; go(PAGE_MAIN); }
 static void on_to_wifi(lv_event_t *e)     { (void)e; go(PAGE_WIFI); }
 static void on_to_display(lv_event_t *e)  { (void)e; go(PAGE_DISPLAY); }
 static void on_to_system(lv_event_t *e)   { (void)e; s_reset_armed = false; go(PAGE_SYSTEM); }
+static void on_to_time(lv_event_t *e)     { (void)e; go(PAGE_TIME); }
+static void on_to_settime(lv_event_t *e)  { (void)e; go(PAGE_SETTIME); }
+
+static void on_auto_sync(lv_event_t *e)
+{
+    (void)e;
+    settings_set_int("auto_sync", !settings_get_int("auto_sync", 0));
+    go(PAGE_TIME);
+}
+
+static void on_auto_cal(lv_event_t *e)
+{
+    (void)e;
+    settings_set_int("auto_cal", !settings_get_int("auto_cal", 0));
+    go(PAGE_TIME);
+}
+
+static void on_cal_reset(lv_event_t *e)
+{
+    (void)e;
+    clock_cal_reset();
+    snprintf(s_note, sizeof(s_note), "Calibration back to the default");
+    go(PAGE_TIME);
+}
+
+/* user data: shift in minutes */
+static void on_shift(lv_event_t *e)
+{
+    int minutes = (int)(intptr_t)lv_event_get_user_data(e);
+    clock_manual_shift((int64_t)minutes * 60 * 1000000);
+    set_status(minutes % 1440 == 0 ? "Day changed" : minutes % 60 == 0 ? "Hour changed" : "Minute changed");
+}
+
+static void on_zero(lv_event_t *e)
+{
+    (void)e;
+    if (clock_quality() == CLOCK_UNSET) {
+        set_status("Set the day and hour first");
+        return;
+    }
+    clock_manual_zero_seconds();
+    set_status("Seconds set to :00");
+}
 
 static void on_restart(lv_event_t *e)
 {
@@ -520,6 +589,20 @@ static void build_main(void)
     wifi_summary(sum, sizeof(sum), &c);
     s_wifi_sub = item2(s_list, "Wi-Fi", sum, c, on_to_wifi);
     snprintf(txt, sizeof(txt), "Brightness %d%%", settings_get_int("bright", CONFIG_WATCH_BRIGHTNESS));
+    {
+        char tsum[48];
+        bool known;
+        int64_t unc = clock_uncertainty_us(&known);
+        clock_quality_t q = clock_quality();
+        if (q == CLOCK_UNSET) {
+            snprintf(tsum, sizeof(tsum), "Not set");
+        } else if (!known) {
+            snprintf(tsum, sizeof(tsum), "Accuracy unknown");
+        } else {
+            snprintf(tsum, sizeof(tsum), "Within %.1f s", unc / 1e6);
+        }
+        item2(s_list, "Time", tsum, q == CLOCK_UNSET || clock_degraded() ? COL_BAD : COL_DIM, on_to_time);
+    }
     item2(s_list, "Display", txt, COL_DIM, on_to_display);
     snprintf(txt, sizeof(txt), "v%s", WATCH_VERSION);
     item2(s_list, "System", txt, COL_DIM, on_to_system);
@@ -549,6 +632,50 @@ static void build_wifi(void)
     if (!note && !settings_get_str("ssid", ssid, sizeof(ssid))) {
         set_status("Save a network from the install web page (USB)");
     }
+}
+
+static void build_time(void)
+{
+    bool note = s_note[0] != '\0';
+    frame("Time", 320);
+    char buf[400];
+    clock_summary(buf, sizeof(buf));
+    s_time_info = label(s_list, buf, &lv_font_montserrat_16, COL_TEXT);
+    lv_obj_set_width(s_time_info, lv_pct(100));
+    lv_label_set_long_mode(s_time_info, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_pad_ver(s_time_info, 4, 0);
+    item(s_list, "Sync now", on_sync, NULL);
+    item(s_list, "Set by hand", on_to_settime, NULL);
+    char txt[40];
+    snprintf(txt, sizeof(txt), "Daily sync: %s", settings_get_int("auto_sync", 0) ? "On" : "Off");
+    item(s_list, txt, on_auto_sync, NULL);
+    if (!pcf_present()) {
+        snprintf(txt, sizeof(txt), "Auto-calibrate: %s", settings_get_int("auto_cal", 0) ? "On" : "Off");
+        item(s_list, txt, on_auto_cal, NULL);
+        item(s_list, "Reset calibration", on_cal_reset, NULL);
+    }
+    item(s_list, "Back", on_to_main, NULL);
+    if (!note) {
+        set_status("Daily sync runs only with the screen off");
+    }
+}
+
+static void build_settime(void)
+{
+    frame("Set by hand", 320);
+    char buf[64];
+    time_details(buf, sizeof(buf));
+    s_time_info = label(s_list, buf, &lv_font_montserrat_28, COL_BRASS);
+    lv_obj_set_width(s_time_info, lv_pct(100));
+    static const struct { const char *t; int min; } k[] = {
+        {"+1 hour", 60}, {"-1 hour", -60}, {"+1 minute", 1}, {"-1 minute", -1}, {"+1 day", 1440}, {"-1 day", -1440},
+    };
+    for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
+        item(s_list, k[i].t, on_shift, (void *)(intptr_t)k[i].min);
+    }
+    item(s_list, "Seconds :00 now", on_zero, NULL);
+    item(s_list, "Back", on_to_time, NULL);
+    set_status("Select \"Seconds :00 now\" as a reference clock shows :00");
 }
 
 static void build_display(void)
@@ -612,6 +739,8 @@ static void build_cb(void *arg)
     case PAGE_WIFI:     build_wifi(); break;
     case PAGE_DISPLAY:  build_display(); break;
     case PAGE_SYSTEM:   build_system(); break;
+    case PAGE_TIME:     build_time(); break;
+    case PAGE_SETTIME:  build_settime(); break;
     }
     apply_focus();
 }

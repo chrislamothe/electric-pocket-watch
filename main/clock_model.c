@@ -1,0 +1,226 @@
+#include "clock_model.h"
+
+#include <string.h>
+
+uint32_t cm_hash(const void *data, size_t len, uint32_t seed)
+{
+    const uint8_t *p = data;
+    uint32_t h = seed ? seed : 2166136261u;
+    for (size_t i = 0; i < len; i++) {
+        h ^= p[i];
+        h *= 16777619u;
+    }
+    return h;
+}
+
+static uint32_t cal_check(const cm_cal_t *c)
+{
+    cm_cal_t t = *c;
+    t.check = 0;
+    return cm_hash(&t, sizeof(t), 0x5EA1u);
+}
+
+void cm_cal_seal(cm_cal_t *c)
+{
+    c->version = CM_CAL_VERSION;
+    c->check = cal_check(c);
+}
+
+bool cm_cal_valid(const cm_cal_t *c)
+{
+    return c->version == CM_CAL_VERSION && c->check == cal_check(c) && c->state >= CM_CAL_CANDIDATE &&
+           c->state <= CM_CAL_QUALIFIED && c->err_ppb > -CM_MAX_ERR_PPB && c->err_ppb < CM_MAX_ERR_PPB &&
+           c->sd_ppb >= CM_MIN_SD_PPB && c->sd_ppb <= CM_MAX_SD_PPB;
+}
+
+/* Floor division for a positive divisor. */
+static int64_t fdiv(int64_t a, int64_t b, int64_t *r)
+{
+    int64_t q = a / b, m = a % b;
+    if (m < 0) {
+        q--;
+        m += b;
+    }
+    *r = m;
+    return q;
+}
+
+static int64_t ceil_div_pos(int64_t a, int64_t b)
+{
+    return a <= 0 ? 0 : (a + b - 1) / b;
+}
+
+/* T - B = -B * e / (1e9 + e). B is split so that B * |e| stays within int64 (|e| < 1e8). */
+int64_t cm_sleep_correction_us(int64_t bridged_us, int32_t err_ppb, int64_t *rem)
+{
+    if (bridged_us <= 0 || err_ppb == 0) {
+        return 0;
+    }
+    if (err_ppb >= CM_MAX_ERR_PPB) {
+        err_ppb = CM_MAX_ERR_PPB - 1;
+    } else if (err_ppb <= -CM_MAX_ERR_PPB) {
+        err_ppb = -CM_MAX_ERR_PPB + 1;
+    }
+    const int64_t den = CM_PPB + err_ppb;
+    const int64_t chunk = 1LL << 36;                 /* 19 h: chunk * 1e8 < 2^63 */
+    int64_t total = 0;
+    while (bridged_us > 0) {
+        int64_t b = bridged_us > chunk ? chunk : bridged_us;
+        bridged_us -= b;
+        int64_t r;
+        total += fdiv(-b * (int64_t)err_ppb + *rem, den, &r);
+        *rem = r;
+    }
+    return total;
+}
+
+int64_t cm_sleep_unc_us(int64_t bridged_us, int32_t sd_ppb)
+{
+    if (bridged_us <= 0 || sd_ppb <= 0) {
+        return 0;
+    }
+    /* 2 * sd * B / 1e9, without overflow for B up to 2^36 per step. */
+    const int64_t chunk = 1LL << 36;
+    int64_t u = 0;
+    while (bridged_us > 0) {
+        int64_t b = bridged_us > chunk ? chunk : bridged_us;
+        bridged_us -= b;
+        u += ceil_div_pos(b * 2 * (int64_t)sd_ppb, CM_PPB);
+    }
+    return u;
+}
+
+int64_t cm_elapsed_unc_us(int64_t elapsed_us)
+{
+    return elapsed_us <= 0 ? 0 : ceil_div_pos(elapsed_us * CM_AWAKE_PPB / 1000, CM_PPB / 1000);
+}
+
+int64_t cm_predicted_err_us(const cm_obs_t *o, int32_t err_ppb)
+{
+    int64_t rem = 0;
+    return -cm_sleep_correction_us(o->sleep_us, err_ppb, &rem);   /* B - T */
+}
+
+static int64_t bound_us(const cm_obs_t *o, int32_t sd_ppb)
+{
+    return cm_sleep_unc_us(o->sleep_us, sd_ppb) + cm_elapsed_unc_us(o->awake_us) + o->ref_unc_us;
+}
+
+static bool usable(const cm_obs_t *o, uint32_t fp)
+{
+    return o->fingerprint == fp && o->sleep_us >= CM_MIN_OBS_SLEEP_US;
+}
+
+cm_val_t cm_validate(const cm_cal_t *c, const cm_obs_t *o)
+{
+    if (!usable(o, c->fingerprint)) {
+        return CM_VAL_SKIP;
+    }
+    int64_t resid = o->raw_err_us - cm_predicted_err_us(o, c->err_ppb);
+    if (resid < 0) {
+        resid = -resid;
+    }
+    return resid <= bound_us(o, c->sd_ppb) ? CM_VAL_PASS : CM_VAL_FAIL;
+}
+
+bool cm_cal_note(cm_cal_t *c, cm_val_t v)
+{
+    cm_cal_t before = *c;
+    if (v == CM_VAL_PASS) {
+        if (c->passes < 0xFFFF) {
+            c->passes++;
+        }
+        if (c->passes >= CM_QUALIFY_PASSES) {
+            c->state = CM_CAL_QUALIFIED;
+        }
+    } else if (v == CM_VAL_FAIL) {
+        c->passes = 0;
+        c->state = CM_CAL_CANDIDATE;
+    }
+    return memcmp(&before, c, sizeof(*c)) != 0;
+}
+
+bool cm_fit(const cm_obs_t *obs, int n, uint32_t fp, int32_t *err_ppb, int32_t *sd_ppb)
+{
+    double w = 0, sum = 0;
+    double rate[CM_FIT_MAX_OBS], wt[CM_FIT_MAX_OBS];
+    int k = 0;
+    for (int i = n - 1; i >= 0 && k < CM_FIT_MAX_OBS; i--) {
+        if (!usable(&obs[i], fp)) {
+            continue;
+        }
+        double s = (double)obs[i].sleep_us;
+        /* raw = B e / (1 + e)  =>  e = raw / (B - raw) */
+        double e = (double)obs[i].raw_err_us / (s - (double)obs[i].raw_err_us);
+        rate[k] = e * 1e9;
+        wt[k] = s;
+        sum += rate[k] * s;
+        w += s;
+        k++;
+    }
+    if (k < 2 || w <= 0) {
+        return false;
+    }
+    double mean = sum / w, var = 0;
+    for (int i = 0; i < k; i++) {
+        var += wt[i] * (rate[i] - mean) * (rate[i] - mean);
+    }
+    var /= w;
+    double sd = 0;
+    if (var > 0) {
+        /* square root by Newton's method: no libm needed by this module */
+        sd = var > 1 ? var : 1;
+        for (int i = 0; i < 60; i++) {
+            sd = 0.5 * (sd + var / sd);
+        }
+    }
+    if (mean <= -CM_MAX_ERR_PPB || mean >= CM_MAX_ERR_PPB) {
+        return false;
+    }
+    if (sd < CM_MIN_SD_PPB) {
+        sd = CM_MIN_SD_PPB;
+    }
+    if (sd > CM_MAX_SD_PPB) {
+        sd = CM_MAX_SD_PPB;
+    }
+    *err_ppb = (int32_t)(mean < 0 ? mean - 0.5 : mean + 0.5);
+    *sd_ppb = (int32_t)(sd + 0.5);
+    return true;
+}
+
+static int64_t abs_resid(const cm_obs_t *o, int32_t err_ppb)
+{
+    int64_t r = o->raw_err_us - cm_predicted_err_us(o, err_ppb);
+    return r < 0 ? -r : r;
+}
+
+bool cm_promote(const cm_cal_t *cur, const cm_obs_t *obs, int n, cm_cal_t *out)
+{
+    if (n < 3 || !usable(&obs[n - 1], cur->fingerprint)) {
+        return false;
+    }
+    int32_t e, sd;
+    if (!cm_fit(obs, n - 1, cur->fingerprint, &e, &sd)) {
+        return false;
+    }
+    const cm_obs_t *h = &obs[n - 1];
+    if (abs_resid(h, e) >= abs_resid(h, cur->err_ppb)) {
+        return false;
+    }
+    cm_cal_t c = {
+        .state = CM_CAL_CANDIDATE,
+        .fingerprint = cur->fingerprint,
+        .err_ppb = e,
+        .sd_ppb = sd,
+        .source = CM_CAL_SRC_FITTED,
+    };
+    c.passes = cm_validate(&c, h) == CM_VAL_PASS ? 1 : 0;
+    cm_cal_seal(&c);
+    *out = c;
+    return true;
+}
+
+bool cm_degraded(bool unc_known, int64_t unc_us)
+{
+    return !unc_known || unc_us > CM_DEGRADED_US;
+}

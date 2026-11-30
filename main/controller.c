@@ -427,9 +427,6 @@ static wake_src_t wait_for_wake(void)
     if (net_busy()) {
         light = false;                               /* Wi-Fi is in use: idle instead of sleeping */
     }
-    if (light && !clock_sleep_prepare()) {
-        light = false;                               /* RTC or network time transaction running */
-    }
     if (light) {
         if (!s_ignore_boot) {
             gpio_wakeup_enable(PIN_BOOT, GPIO_INTR_LOW_LEVEL);
@@ -441,7 +438,7 @@ static wake_src_t wait_for_wake(void)
 #endif
         esp_sleep_enable_gpio_wakeup();
         uint64_t wake_us = battlog_us_until_due();              /* battery log sample */
-        uint64_t time_us = clock_us_until_due();                /* clock work (RTC refine, auto sync) */
+        uint64_t time_us = clock_us_until_due();                /* 1.75C sleep cap, daily sync */
         if (time_us < wake_us) {
             wake_us = time_us < 1000 ? 1000 : time_us;
         }
@@ -456,14 +453,15 @@ static wake_src_t wait_for_wake(void)
 #endif
         esp_sleep_enable_timer_wakeup(wake_us);
         lowpower_sleep_begin();
-        esp_err_t r = esp_light_sleep_start();
-        clock_sleep_resume(r == ESP_OK);             /* sleep-clock error removed from the bridge */
+        esp_err_t r = clock_light_sleep();           /* sleep-clock error removed from the bridge */
         lowpower_sleep_end(r == ESP_OK);
         gpio_wakeup_disable(PIN_BOOT);
 #if BOARD_PIN_PWR >= 0
         gpio_wakeup_disable((gpio_num_t)BOARD_PIN_PWR);
 #endif
-        if (r != ESP_OK) {
+        if (r == ESP_ERR_INVALID_STATE) {
+            vTaskDelay(pdMS_TO_TICKS(50));           /* clock reading the RTC (up to 1.3 s) */
+        } else if (r != ESP_OK) {
             vTaskDelay(pdMS_TO_TICKS(10));           /* rejected: a wake level was already active */
         }
     } else {
@@ -505,6 +503,7 @@ static void run_screen_off(void)
 #endif
     while (!s_screen_on) {
         wake_src_t w = wait_for_wake();
+        clock_background();                          /* daily sync, if on: only with the screen off */
         if (vbus_poll() && settings_get_int("chg_on", 1)) {
             buttons_sync_and_consume();
             battlog_note_wake(BATTLOG_WAKE_USB);
