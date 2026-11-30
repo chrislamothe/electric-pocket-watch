@@ -13,8 +13,8 @@
  *             ├─ Time ──────┬─ status block (source, accuracy, calibration, last check) - live
  *             │             ├─ Sync now
  *             │             ├─ Set by hand ── +-1 day / hour / minute, seconds to :00 now
- *             │             ├─ Daily sync: Off/On (screen off only)
- *             │             ├─ Auto-calibrate: Off/On, Reset calibration (1.75C: no RTC chip)
+ *             │             ├─ Daily (1.75C) / Weekly (RTC boards) sync: On/Off - saved network, screen off
+ *             │             ├─ Auto-calibrate: On/Off, Reset calibration (1.75C: no RTC chip)
  *             ├─ Display ───┬─ Brightness: 20..100 %
  *             │             ├─ Screen on: 5/10/20/30 s / always
  *             │             ├─ On while charging
@@ -442,14 +442,14 @@ static void on_to_settime(lv_event_t *e)  { (void)e; go(PAGE_SETTIME); }
 static void on_auto_sync(lv_event_t *e)
 {
     (void)e;
-    settings_set_int("auto_sync", !settings_get_int("auto_sync", 0));
+    settings_set_int("auto_sync", !settings_get_int("auto_sync", CLOCK_AUTO_SYNC_DEFAULT));
     go(PAGE_TIME);
 }
 
 static void on_auto_cal(lv_event_t *e)
 {
     (void)e;
-    settings_set_int("auto_cal", !settings_get_int("auto_cal", 0));
+    settings_set_int("auto_cal", !settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT));
     go(PAGE_TIME);
 }
 
@@ -647,16 +647,16 @@ static void build_time(void)
     item(s_list, "Sync now", on_sync, NULL);
     item(s_list, "Set by hand", on_to_settime, NULL);
     char txt[40];
-    snprintf(txt, sizeof(txt), "Daily sync: %s", settings_get_int("auto_sync", 0) ? "On" : "Off");
+    snprintf(txt, sizeof(txt), "%s sync: %s", pcf_present() ? "Weekly" : "Daily", settings_get_int("auto_sync", CLOCK_AUTO_SYNC_DEFAULT) ? "On" : "Off");
     item(s_list, txt, on_auto_sync, NULL);
     if (!pcf_present()) {
-        snprintf(txt, sizeof(txt), "Auto-calibrate: %s", settings_get_int("auto_cal", 0) ? "On" : "Off");
+        snprintf(txt, sizeof(txt), "Auto-calibrate: %s", settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT) ? "On" : "Off");
         item(s_list, txt, on_auto_cal, NULL);
         item(s_list, "Reset calibration", on_cal_reset, NULL);
     }
     item(s_list, "Back", on_to_main, NULL);
     if (!note) {
-        set_status("Daily sync runs only with the screen off");
+        set_status("Auto sync: saved network, screen off only");
     }
 }
 

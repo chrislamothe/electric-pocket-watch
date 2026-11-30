@@ -371,13 +371,13 @@ What changed against section 6 (gap analysis):
 
 | Gap | v0.16.0 |
 |---|---|
-| Online adaptive learning | Removed. Record changes only by held-out promotion, opt-in ("Auto-calibrate", off). |
+| Online adaptive learning | Removed. Record changes only by held-out promotion, "Auto-calibrate" setting, on by default from 0.16.1 [owner, 2026-11-30]. |
 | Single additive ppm, no exact inverse / carry | `cm_sleep_correction_us`: T - B = -B e / (1 + e), remainder carried; host-tested. |
 | Sleep-length dependence | 1.75C sleeps capped at 30 s (measured constant regime, runs 1/3/4). |
 | `M_before` in prepare | `clock_light_sleep()` stamps esp_timer adjacent to `esp_light_sleep_start()`. |
 | No uncertainty | Anchor carries uncertainty + `known`; faces show "approx." when unknown or > 60 s. |
 | No versioned record | `cm_cal_t`: version, configuration fingerprint (board, slow clock, cap, IDF, firmware minor), state, sealed. |
-| Silent daily sync | Off by default ("Daily sync"); runs only with the screen off. Boot sync kept (sets the clock after power-on). |
+| Silent daily sync | Visible setting, on by default from 0.16.1 [owner, 2026-11-30]: daily (1.75C) / weekly (RTC boards), saved network only, screen off only. Each sync is a recorded reference, so it measures drift instead of hiding it. Boot sync kept. |
 | Retained time unverified | Sealed RTC-memory record, gap <= 10 min, uncertainty grown by 1 % of the gap + 1 s. |
 | Mutex across sleep | Handshake: sleep refused only while the service is in an RTC transaction; no lock held in sleep. |
 | SNTP applied in the network task | Measurement posted to the service; the network task waits for applied/persisted. |

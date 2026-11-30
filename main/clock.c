@@ -399,7 +399,7 @@ static void take_reference(int64_t utc, int64_t m, int64_t unc, clock_source_t s
     if (!s_rtc && v != CM_VAL_SKIP) {
         cm_cal_t c = s_cal;
         bool changed = cm_cal_note(&c, v);
-        if (v == CM_VAL_FAIL && settings_get_int("auto_cal", 0)) {
+        if (v == CM_VAL_FAIL && settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT)) {
             static cm_obs_t obs[HIST_N + 1];
             int n = 0;
             for (int i = 0; i < s_hist_n; i++) {
@@ -638,7 +638,7 @@ void clock_init(i2c_master_bus_handle_t bus)
     ESP_LOGI(TAG, "sleep-clock calibration %+.1f ppm (sd %.1f ppm, %s, %s), %d references kept",
              s_cal.err_ppb / 1000.0, s_cal.sd_ppb / 1000.0, s_cal.source == CM_CAL_SRC_FITTED ? "fitted" : "default",
              s_cal.state == CM_CAL_QUALIFIED ? "qualified" : "not yet qualified", s_hist_n);
-    s_auto_on = settings_get_int("auto_sync", 0) != 0;
+    s_auto_on = settings_get_int("auto_sync", CLOCK_AUTO_SYNC_DEFAULT) != 0;
     s_rtc = pcf_init(bus);
 
     struct timeval tv;
@@ -751,8 +751,8 @@ static void auto_sync_task(void *arg)
 {
     (void)arg;
     evlog_add("sync", "auto", 0, 0);
-    net_result_t r = net_sync_time();
-    ESP_LOGI(TAG, "daily sync: %s", net_result_text(r));
+    net_result_t r = net_sync_time_ex(false);          /* saved network only */
+    ESP_LOGI(TAG, "%s sync: %s", s_rtc ? "weekly" : "daily", net_result_text(r));
     if (r != NET_OK && r != NET_OK_OPEN) {
         s_next_auto = mono() + AUTO_RETRY_US;
     }
@@ -762,7 +762,7 @@ static void auto_sync_task(void *arg)
 
 void clock_background(void)
 {
-    s_auto_on = settings_get_int("auto_sync", 0) != 0;
+    s_auto_on = settings_get_int("auto_sync", CLOCK_AUTO_SYNC_DEFAULT) != 0;
     if (!s_auto_on || s_auto_running || mono() < s_next_auto || net_busy()) {
         return;
     }
@@ -920,7 +920,7 @@ void clock_summary(char *buf, size_t len)
             break;
         }
     }
-    ADD("\nDaily sync %s, auto-calibration %s", s_auto_on ? "on" : "off", settings_get_int("auto_cal", 0) ? "on" : "off");
+    ADD("\n%s sync %s, auto-calibration %s", s_rtc ? "Weekly" : "Daily", s_auto_on ? "on" : "off", settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT) ? "on" : "off");
 }
 
 void clock_history_dump(void)

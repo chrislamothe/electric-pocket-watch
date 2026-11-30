@@ -36,8 +36,14 @@
  * off by default) may replace the record with a fit of past intervals only when the fit predicts the
  * newest interval better (held-out test).
  *
- * BACKGROUND SYNC. Off by default ("Daily sync" setting); when on it runs only with the screen off.
+ * BACKGROUND SYNC. "Daily sync" setting, on by default: daily on the 1.75C, weekly on RTC boards,
+ * saved network only (never open networks), only with the screen off. Every sync is a recorded
+ * reference (history), so it measures the drift rather than hiding it.
+ * AUTO-CALIBRATION. "Auto-calibrate" setting, on by default (1.75C only).
  */
+
+#define CLOCK_AUTO_SYNC_DEFAULT 1
+#define CLOCK_AUTO_CAL_DEFAULT  1
 
 typedef enum { CLOCK_UNSET = 0, CLOCK_ESTIMATED, CLOCK_READY } clock_quality_t;
 typedef enum {

@@ -262,12 +262,17 @@ void net_init(void)
  */
 net_result_t net_sync_time(void)
 {
+    return net_sync_time_ex(true);
+}
+
+net_result_t net_sync_time_ex(bool may_use_open)
+{
     char ssid[33], pass[65];
     bool have_saved = settings_get_str("ssid", ssid, sizeof(ssid));
     if (!settings_get_str("pass", pass, sizeof(pass))) {
         pass[0] = '\0';
     }
-    bool allow_open = settings_get_int("open_wifi", 1) != 0;
+    bool allow_open = may_use_open && settings_get_int("open_wifi", 1) != 0;
     if (!have_saved && !allow_open) {
         return NET_NO_CREDENTIALS;
     }

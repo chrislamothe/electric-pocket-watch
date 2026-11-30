@@ -50,6 +50,8 @@ const char *net_result_text(net_result_t r);
  * (or if that fails) and setting "open_wifi" (default on) allows it, the three strongest open
  * networks. Radio off afterwards. Blocks ~5-60 s depending on what is tried. */
 net_result_t net_sync_time(void);
+/* Same, with open networks allowed only if may_use_open (automatic syncs: saved network only). */
+net_result_t net_sync_time_ex(bool may_use_open);
 
 /* Connect with new credentials; on success save them, sync the clock, radio off. */
 net_result_t net_provision(const char *ssid, const char *pass);
