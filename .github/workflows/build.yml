@@ -57,6 +57,14 @@ jobs:
             dependencies.${{ matrix.board }}.lock
           if-no-files-found: error
 
+      - name: Upload ELF (decodes crash backtraces from the USB log)
+        uses: actions/upload-artifact@v7
+        with:
+          name: elf-${{ matrix.board }}
+          path: build-${{ matrix.board }}/electric_pocket_watch.elf
+          retention-days: 90
+          if-no-files-found: error
+
   stable:
     # The last firmware confirmed on real hardware (site/stable.txt: "<git ref> <version> <board>").
     # Rebuilt from that exact commit so the install page always offers a known-good build.

@@ -1,6 +1,7 @@
 #include "battlog.h"
 #include "evlog.h"
 #include "clock.h"
+#include "crashlog.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -214,6 +215,7 @@ void battlog_dump(void)
     printf("BATTLOG,end,shutdown_mv=%d,charge_target_mv=%d\n", axp_shutdown_mv(), axp_charge_target_mv());
     fflush(stdout);
     clock_history_dump();
+    crashlog_dump();
     evlog_dump();
 }
 

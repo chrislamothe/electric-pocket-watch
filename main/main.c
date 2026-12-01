@@ -18,6 +18,7 @@
 #include "axp.h"
 #include "battlog.h"
 #include "evlog.h"
+#include "crashlog.h"
 #include "esp_system.h"
 #include "buttons.h"
 #include "controller.h"
@@ -55,6 +56,7 @@ void app_main(void)
     improv_start();                             /* USB serial driver first: console goes through it */
     ESP_LOGI(TAG, "%s %s for %s (built %s %s)", WATCH_NAME, WATCH_VERSION, BOARD_NAME, __DATE__, __TIME__);
     evlog_add("boot", WATCH_VERSION, esp_reset_reason(), 0);
+    crashlog_boot();                            /* after a panic or watchdog: what crashed */
     evlog_dump();                               /* what led up to this boot (survives resets, not power-off) */
     settings_init();
     net_init();
