@@ -1,4 +1,10 @@
 #include "battlog.h"
+#include "sdkconfig.h"
+#include "board.h"
+#include "version.h"
+#include "settings.h"
+#include "lowpower.h"
+#include "esp_heap_caps.h"
 #include "evlog.h"
 #include "clock.h"
 #include "crashlog.h"
@@ -207,8 +213,48 @@ static void dump_one(const rec_t *r, void *ctx)
            r->poff);
 }
 
+/* Everything the Settings > System page shows, plus run-time state, as SYSTEM lines. */
+static void print_block(const char *text)
+{
+    const char *p = text;
+    while (*p) {
+        const char *e = strchr(p, '\n');
+        int n = e ? (int)(e - p) : (int)strlen(p);
+        printf("SYSTEM,text,%.*s\n", n, p);
+        p += n + (e ? 1 : 0);
+    }
+}
+
+static void system_dump(void)
+{
+    static char buf[768];
+    printf("SYSTEM,version,%s,%s,board=%s,uptime_s=%lld,reset=%d\n", WATCH_NAME, WATCH_VERSION, BOARD_SHORT,
+           (long long)(esp_timer_get_time() / 1000000), (int)esp_reset_reason());
+    printf("SYSTEM,heap,internal_free=%u,internal_min=%u,dma_largest=%u,psram_free=%u\n",
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    printf("SYSTEM,battery,mv=%d,rest_mv=%d,gauge=%d,usb=%d,charge=%d,display_pct=%d\n", axp_battery_mv(),
+           axp_rest_mv(), axp_gauge_percent(), axp_vbus_good(), (int)axp_charge_state(), axp_display_percent(NULL));
+    printf("SYSTEM,settings,auto_sync=%d,auto_cal=%d,open_wifi=%d,awake_s=%d,bright=%d,chg_on=%d,batt_ring=%d,face=%d\n",
+           settings_get_int("auto_sync", CLOCK_AUTO_SYNC_DEFAULT), settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT),
+           settings_get_int("open_wifi", 1), settings_get_int("awake_s", CONFIG_WATCH_AWAKE_MS / 1000),
+           settings_get_int("bright", CONFIG_WATCH_BRIGHTNESS), settings_get_int("chg_on", 1),
+           settings_get_int("batt_ring", 1), settings_get_int("face", 0));
+    lowpower_dump();
+    battlog_summary(buf, sizeof(buf));
+    print_block(buf);
+    lowpower_summary(buf, sizeof(buf));
+    print_block(buf);
+    clock_summary(buf, sizeof(buf));
+    print_block(buf);
+    printf("SYSTEM,end\n");
+}
+
 void battlog_dump(void)
 {
+    system_dump();
     printf("BATTLOG,seq,boot,epoch,uptime_s,mv,gauge,usb,charge,wakes_boot,wakes_pwr,wakes_usb,"
            "why,reset,pon,poff\n");
     for_each(dump_one, NULL);

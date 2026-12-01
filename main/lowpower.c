@@ -223,6 +223,20 @@ void lowpower_off_end(void)
              (unsigned long)s_rejected);
 }
 
+void lowpower_dump(void)
+{
+    int64_t off = s_tot_off_us, slept = s_tot_sleep_us;
+    if (s_off_start_us) {                            /* a screen-off period in progress */
+        off += esp_timer_get_time() - s_off_start_us;
+        slept += s_sleep_us;
+    }
+    printf("SYSTEM,sleep,off_s=%lld,asleep_s=%lld,asleep_pct=%.1f,sleeps=%lu,rejected=%lu,panel_off_fail=%lu,"
+           "panel_on_fail=%lu,touch_sleep_fail=%lu\n",
+           (long long)(off / 1000000), (long long)(slept / 1000000), off > 0 ? 100.0 * slept / off : 0.0,
+           (unsigned long)(s_tot_sleeps + s_sleeps), (unsigned long)(s_tot_rejected + s_rejected),
+           (unsigned long)s_standby_failures, (unsigned long)s_wake_failures, (unsigned long)touch_sleep_failures());
+}
+
 void lowpower_summary(char *buf, size_t len)
 {
     if (s_tot_off_us <= 0) {
