@@ -375,7 +375,7 @@ What changed against section 6 (gap analysis):
 | Single additive ppm, no exact inverse / carry | `cm_sleep_correction_us`: T - B = -B e / (1 + e), remainder carried; host-tested. |
 | Sleep-length dependence | 1.75C sleeps capped at 30 s (measured constant regime, runs 1/3/4). |
 | `M_before` in prepare | `clock_light_sleep()` stamps esp_timer adjacent to `esp_light_sleep_start()`. |
-| No uncertainty | Anchor carries uncertainty + `known`; faces show "approx." when unknown or > 60 s. |
+| No uncertainty | Anchor carries uncertainty + `known`; shown on Settings > Time (main-menu "Time" line turns red when unknown or > 60 s). The faces showed "approx." in 0.16.0; removed in 0.16.1 [owner, 2026-11-30]. |
 | No versioned record | `cm_cal_t`: version, configuration fingerprint (board, slow clock, cap, IDF, firmware minor), state, sealed. |
 | Silent daily sync | Visible setting, on by default from 0.16.1 [owner, 2026-11-30]: daily (1.75C) / weekly (RTC boards), saved network only, screen off only. Each sync is a recorded reference, so it measures drift instead of hiding it. Boot sync kept. |
 | Retained time unverified | Sealed RTC-memory record, gap <= 10 min, uncertainty grown by 1 % of the gap + 1 s. |

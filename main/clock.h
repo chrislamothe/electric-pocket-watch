@@ -32,7 +32,7 @@
  *
  * CALIBRATION (1.75C). Every network or manual reference closes an interval that is checked against
  * the record and kept in a history (NVS, 32 entries). Two passes qualify the record; until then the
- * uncertainty is unknown and the faces show the time as approximate. Auto-calibration (setting,
+ * uncertainty is unknown, shown on Settings > Time (not on the faces). Auto-calibration (setting,
  * off by default) may replace the record with a fit of past intervals only when the fit predicts the
  * newest interval better (held-out test).
  *
@@ -66,7 +66,7 @@ clock_source_t clock_source(void);
 uint32_t clock_generation(void);        /* changes on every re-anchor */
 /* Current uncertainty (us); *known false when it cannot be bounded (uncalibrated sleep clock). */
 int64_t clock_uncertainty_us(bool *known);
-/* Set, but not demonstrably within a minute: the faces mark it as approximate. */
+/* Set, but not demonstrably within a minute (Settings > Time shows it; the faces do not). */
 bool clock_degraded(void);
 
 /* Screen about to light: coarse RTC anchor (RTC boards; waits up to 300 ms), refine queued. */

@@ -19,7 +19,6 @@ static lv_timer_t *s_timer = NULL;
 static time_t s_last_utc = -1;
 static uint32_t s_last_gen;
 static lv_obj_t *s_unset;          /* "Time not set" while the clock has no source */
-static lv_obj_t *s_approx;         /* "approx." while the time is set but its accuracy is not shown to be good */
 
 /* ---------------------------------------------------------------- battery indicator
  * Twelve segments at the edge of the glass, one per hour: 12-1 is the first, 11-12 the last, so a
@@ -191,18 +190,6 @@ static void tick(bool force)
     } else if (!unset && s_unset) {
         lv_obj_delete(s_unset);
         s_unset = NULL;
-    }
-    /* Set but not demonstrably within a minute (uncalibrated sleep clock, old RTC write, guess). */
-    bool approx = !unset && clock_degraded();
-    if (approx && !s_approx) {
-        s_approx = lv_label_create(lv_layer_top());
-        lv_obj_set_style_text_font(s_approx, &lv_font_montserrat_16, 0);
-        lv_obj_set_style_text_color(s_approx, lv_color_hex(0xA89F88), 0);
-        lv_label_set_text(s_approx, "approx.");
-        lv_obj_align(s_approx, LV_ALIGN_TOP_MID, 0, 40);
-    } else if (!approx && s_approx) {
-        lv_obj_delete(s_approx);
-        s_approx = NULL;
     }
     if (s_root) {
         s_faces[s_index]->update(&now);
