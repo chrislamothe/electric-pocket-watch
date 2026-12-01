@@ -677,7 +677,7 @@ void clock_init(i2c_master_bus_handle_t bus)
         ESP_LOGW(TAG, "no time source: not set until a sync or manual setting");
     }
     s_next_auto = mono() + AUTO_RETRY_US;           /* the boot sync usually moves this on */
-    xTaskCreate(clock_task, "clock", 4096, NULL, 4, &s_task);
+    xTaskCreate(clock_task, "clock", 6144, NULL, 4, &s_task);   /* NVS writes + float logging */
 }
 
 /* ---------------------------------------------------------------- wake and sleep */

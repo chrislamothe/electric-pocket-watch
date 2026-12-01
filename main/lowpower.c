@@ -1,4 +1,5 @@
 #include "lowpower.h"
+#include "evlog.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -215,6 +216,8 @@ void lowpower_off_end(void)
     s_tot_sleep_us += s_sleep_us;
     s_tot_sleeps += s_sleeps;
     s_tot_rejected += s_rejected;
+    /* Per screen-off period: seconds off and per-mille of it in light sleep (battery diagnosis). */
+    evlog_add("off", "", (int32_t)(s_off_us / 1000000), s_off_us > 0 ? (int32_t)(1000 * s_sleep_us / s_off_us) : 0);
     ESP_LOGI(TAG, "screen off %.1f s: asleep %.1f%% (%lu sleeps, %lu rejected)", s_off_us / 1e6,
              s_off_us > 0 ? 100.0 * s_sleep_us / s_off_us : 0.0, (unsigned long)s_sleeps,
              (unsigned long)s_rejected);
