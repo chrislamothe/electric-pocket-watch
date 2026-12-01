@@ -91,7 +91,8 @@ static void batt_refresh(bool force)
         axp_rest_update();
     }
     s_batt_chg = usb && cs == AXP_CHG_CHARGING;
-    int pct = axp_rest_percent();
+    bool by_gauge = false;
+    int pct = axp_display_percent(&by_gauge);           /* gauge while charging: the voltage reads high */
     if (usb && cs == AXP_CHG_STANDBY && pct >= 0) {
         pct = 100;
     }
@@ -110,7 +111,7 @@ static void batt_refresh(bool force)
         }
     }
     if (lit != s_batt_lit) {
-        ESP_LOGI(TAG, "battery indicator %d/12 (%d%%, %d mV at rest%s)", lit, pct, axp_rest_mv(),
+        ESP_LOGI(TAG, "battery indicator %d/12 (%d%% %s, %d mV%s)", lit, pct, by_gauge ? "by gauge" : "by voltage", axp_rest_mv(),
                  s_batt_chg ? ", charging" : "");
     }
     s_batt_lit = lit;

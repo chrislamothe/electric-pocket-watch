@@ -241,6 +241,21 @@ int axp_rest_percent(void)
     return mv > 0 ? axp_mv_to_percent(mv) : -1;
 }
 
+int axp_display_percent(bool *charging)
+{
+    bool chg = axp_vbus_good() && axp_charge_state() == AXP_CHG_CHARGING;
+    if (charging) {
+        *charging = chg;
+    }
+    if (chg) {
+        int g = axp_gauge_percent();
+        if (g >= 0) {
+            return g;
+        }
+    }
+    return axp_rest_percent();
+}
+
 int axp_power_on_source(void)
 {
     uint8_t v = 0;

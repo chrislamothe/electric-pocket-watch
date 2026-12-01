@@ -127,7 +127,7 @@ static void screen_on(const char *why)
         s_booted = true;
     }
     check_empty(axp_rest_mv());
-    int pct = axp_rest_percent();
+    int pct = axp_display_percent(NULL);
     ESP_LOGI(TAG, "battery %d mV, gauge %d%%, charge state %d", axp_battery_mv(), axp_gauge_percent(),
              axp_charge_state());
     evlog_add("scr_on", why, pct, axp_vbus_good());

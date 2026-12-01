@@ -47,6 +47,10 @@ void axp_rest_update(void);
 void axp_rest_set_loaded(int mv);    /* screen-on reading, corrected by AXP_SCREEN_SAG_MV */
 int axp_rest_mv(void);
 int axp_rest_percent(void);
+/* Percentage to show: while charging the cell voltage reads high (the charger raises it), so the
+ * PMIC fuel gauge is used; otherwise the light-load voltage. -1 if neither is available.
+ * *charging (optional) reports which applied. */
+int axp_display_percent(bool *charging);
 int axp_mv_to_percent(int mv);
 
 int axp_power_on_source(void);       /* raw 0x20, -1 on error */
