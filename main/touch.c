@@ -7,6 +7,8 @@
 #include "lvgl.h"
 #include "bsp/esp-bsp.h"
 #include "board.h"
+#include "axp.h"
+#include "evlog.h"
 
 static const char *TAG = "touch";
 
@@ -87,6 +89,8 @@ static bool chip_read(bool *pressed, int *x, int *y)
 }
 
 /* Reset pulse (the chip ignores I2C while asleep) and sleep command, up to 3 attempts. */
+static uint32_t s_no_answer;                            /* "not answering" events this boot */
+
 static bool put_to_sleep(void)
 {
     for (int i = 0; i < 3; i++) {
@@ -140,7 +144,14 @@ static void touch_task(void *arg)
             }
         } else if (++misses == 50) {                    /* 1 s without a valid answer */
             s_pressed = false;
-            ESP_LOGW(TAG, "touch controller not answering; BOOT still works the menu");
+            s_no_answer++;
+            evlog_add("touch_na", "", axp_battery_mv(), (int32_t)s_no_answer);
+            ESP_LOGW(TAG, "touch controller not answering (battery %d mV); BOOT still works the menu",
+                     axp_battery_mv());
+            if (s_no_answer <= 2) {                     /* one more reset pulse, twice per boot at most */
+                reset_pulse();
+                misses = 0;
+            }
         }
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(POLL_MS));
     }

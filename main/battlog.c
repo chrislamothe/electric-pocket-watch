@@ -1,6 +1,8 @@
 #include "battlog.h"
 #include "sdkconfig.h"
 #include "board.h"
+#include "bsp/esp-bsp.h"
+#include "driver/i2c_master.h"
 #include "version.h"
 #include "settings.h"
 #include "lowpower.h"
@@ -270,6 +272,16 @@ static void system_dump(void)
            settings_get_int("open_wifi", 1), settings_get_int("awake_s", CONFIG_WATCH_AWAKE_MS / 1000),
            settings_get_int("bright", CONFIG_WATCH_BRIGHTNESS), settings_get_int("chg_on", 1),
            settings_get_int("batt_ring", 1), settings_get_int("face", 0));
+    axp_dump();
+    /* Devices answering on the shared I2C bus: what is fitted (and powered) on this board. */
+    printf("SYSTEM,i2c");
+    i2c_master_bus_handle_t bus = bsp_i2c_get_handle();
+    for (uint16_t a = 0x08; bus && a < 0x78; a++) {
+        if (i2c_master_probe(bus, a, 20) == ESP_OK) {
+            printf(",0x%02X", a);
+        }
+    }
+    printf("\n");
     lowpower_dump();
     battlog_summary(buf, sizeof(buf));
     print_block(buf);

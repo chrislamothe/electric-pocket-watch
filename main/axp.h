@@ -63,3 +63,5 @@ bool axp_pkey_pressed_latched(void);        /* true once per press; clears the l
 
 /* PMIC die temperature in tenths of a degree C (coarse ambient proxy); INT16_MIN if unreadable. */
 int16_t axp_die_temp_c10(void);
+/* SYSTEM,axp line for the USB log: raw power-path and regulator registers. */
+void axp_dump(void);

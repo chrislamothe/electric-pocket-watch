@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "axp.h"
 #include <stdint.h>
 #include "i2c_dev.h"
@@ -294,4 +295,24 @@ int16_t axp_die_temp_c10(void)
     }
     int raw = ((h & 0x3F) << 8) | l;
     return (int16_t)(220 + (7274 - raw) / 2);
+}
+
+/* Power-path, regulator enables and output voltages, IRQ enables, raw (AXP2101 register map):
+ * 0x00-0x01 status, 0x10 common config, 0x18 charger, 0x80 DCDC enables, 0x82-0x86 DCDC voltages,
+ * 0x90-0x91 LDO enables, 0x92-0x9A LDO voltages, 0x40-0x42 IRQ enables. To compare boards: which
+ * rails are on while the watch sleeps. */
+void axp_dump(void)
+{
+    static const uint8_t regs[] = {0x00, 0x01, 0x10, 0x18, 0x40, 0x41, 0x42, 0x80, 0x82, 0x83, 0x84, 0x85,
+                                   0x86, 0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9A};
+    printf("SYSTEM,axp");
+    for (size_t i = 0; i < sizeof(regs); i++) {
+        uint8_t v = 0;
+        if (rd(regs[i], &v)) {
+            printf(",%02X=%02X", regs[i], v);
+        } else {
+            printf(",%02X=--", regs[i]);
+        }
+    }
+    printf("\n");
 }
