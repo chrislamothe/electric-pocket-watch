@@ -27,3 +27,5 @@ void lowpower_off_end(void);                 /* logs this period's sleep share *
 void lowpower_summary(char *buf, size_t len);
 /* SYSTEM,sleep line for the USB log: screen-off time since boot, share asleep, failure counters. */
 void lowpower_dump(void);
+/* Screen-off time and light-sleep time since boot, including a screen-off period in progress. */
+void lowpower_totals(int64_t *off_us, int64_t *sleep_us);

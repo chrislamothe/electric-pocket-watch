@@ -26,6 +26,7 @@ static const char *TAG = "battlog";
 #define SECTOR       4096
 #define VALID_EPOCH  1704067200u                /* 2024-01-01: anything earlier is an unset clock */
 #define FLAG_USB     0x01
+#define FLAG_STATS   0x10                    /* reset/pon/poff hold interval sleep stats (v0.16.2) */
 static const uint8_t MAGIC[4] = {'P', 'W', 'B', 'L'};
 
 
@@ -185,6 +186,24 @@ void battlog_sample(const char *why)
     r.wakes_tap = s_wakes[1];
     r.wakes_motion = s_wakes[2];
     r.why = why_code(why);
+    /* Every record from here: share of the screen-off time spent in light sleep, and screen-on time,
+     * over the interval since the previous record. Kept in flash, so it survives a dead battery.
+     * Non-boot records reuse reset/pon/poff: pon|poff<<8 = per-mille asleep, reset = screen-on s / 10. */
+    static int64_t s_prev_t, s_prev_off, s_prev_sleep;
+    int64_t off, slept;
+    lowpower_totals(&off, &slept);
+    if (r.why != WHY_BOOT && s_prev_t) {
+        int64_t d_t = now - s_prev_t, d_off = off - s_prev_off, d_sleep = slept - s_prev_sleep;
+        uint16_t pm = d_off > 0 ? (uint16_t)(1000 * d_sleep / d_off) : 0xFFFF;   /* 0xFFFF: screen never off */
+        int64_t on_s = (d_t - d_off) / 1000000;
+        r.pon = (uint8_t)(pm & 0xFF);
+        r.poff = (uint8_t)(pm >> 8);
+        r.reset = (uint8_t)(on_s < 0 ? 0 : on_s / 10 > 255 ? 255 : on_s / 10);
+        r.flags |= FLAG_STATS;
+    }
+    s_prev_t = now;
+    s_prev_off = off;
+    s_prev_sleep = slept;
     if (r.why == WHY_BOOT) {
         int pon = axp_power_on_source(), poff = axp_power_off_source();
         r.reset = (uint8_t)esp_reset_reason();
@@ -206,11 +225,20 @@ void battlog_sample(const char *why)
 static void dump_one(const rec_t *r, void *ctx)
 {
     (void)ctx;
-    printf("BATTLOG,%lu,%u,%lu,%lu,%u,%d,%u,%u,%u,%u,%u,%s,%u,0x%02X,0x%02X\n", (unsigned long)r->seq,
-           r->boot, (unsigned long)r->epoch, (unsigned long)r->uptime_s, r->mv, r->gauge,
-           r->flags & FLAG_USB, (r->flags >> 1) & 3, r->wakes_button, r->wakes_tap, r->wakes_motion,
-           r->why < sizeof(WHY_NAME) / sizeof(WHY_NAME[0]) ? WHY_NAME[r->why] : "?", r->reset, r->pon,
-           r->poff);
+    const char *why = r->why < sizeof(WHY_NAME) / sizeof(WHY_NAME[0]) ? WHY_NAME[r->why] : "?";
+    printf("BATTLOG,%lu,%u,%lu,%lu,%u,%d,%u,%u,%u,%u,%u,%s,", (unsigned long)r->seq, r->boot,
+           (unsigned long)r->epoch, (unsigned long)r->uptime_s, r->mv, r->gauge, r->flags & FLAG_USB,
+           (r->flags >> 1) & 3, r->wakes_button, r->wakes_tap, r->wakes_motion, why);
+    if (r->flags & FLAG_STATS) {
+        uint16_t pm = (uint16_t)(r->pon | (r->poff << 8));
+        if (pm == 0xFFFF) {
+            printf("0,0x00,0x00,,%u\n", r->reset * 10);
+        } else {
+            printf("0,0x00,0x00,%.1f,%u\n", pm / 10.0, r->reset * 10);
+        }
+    } else {
+        printf("%u,0x%02X,0x%02X,,\n", r->reset, r->pon, r->poff);
+    }
 }
 
 /* Everything the Settings > System page shows, plus run-time state, as SYSTEM lines. */
@@ -256,7 +284,7 @@ void battlog_dump(void)
 {
     system_dump();
     printf("BATTLOG,seq,boot,epoch,uptime_s,mv,gauge,usb,charge,wakes_boot,wakes_pwr,wakes_usb,"
-           "why,reset,pon,poff\n");
+           "why,reset,pon,poff,asleep_pct,screen_on_s\n");
     for_each(dump_one, NULL);
     printf("BATTLOG,end,shutdown_mv=%d,charge_target_mv=%d\n", axp_shutdown_mv(), axp_charge_target_mv());
     fflush(stdout);

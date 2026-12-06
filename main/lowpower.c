@@ -223,6 +223,17 @@ void lowpower_off_end(void)
              (unsigned long)s_rejected);
 }
 
+void lowpower_totals(int64_t *off_us, int64_t *sleep_us)
+{
+    int64_t off = s_tot_off_us, slept = s_tot_sleep_us;
+    if (s_off_start_us) {                            /* a screen-off period in progress */
+        off += esp_timer_get_time() - s_off_start_us;
+        slept += s_sleep_us;
+    }
+    *off_us = off;
+    *sleep_us = slept;
+}
+
 void lowpower_dump(void)
 {
     int64_t off = s_tot_off_us, slept = s_tot_sleep_us;
