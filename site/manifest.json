@@ -6,7 +6,10 @@
   "builds": [
     {
       "chipFamily": "ESP32-S3",
-      "parts": [{ "path": "__FIRMWARE__", "offset": 0 }]
+      "parts": [
+        { "path": "__BOOT__", "offset": 0 },
+        { "path": "__APP__", "offset": 65536 }
+      ]
     }
   ]
 }

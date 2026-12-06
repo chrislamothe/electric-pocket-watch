@@ -169,21 +169,32 @@ jobs:
           cp site/index.html _site/
           # The manifest version carries the build id, so it never equals the version the watch
           # reports and the installer always offers to install (same-version reinstall included).
-          # The firmware URL carries it too, so a cached older binary is never flashed.
+          # The firmware URLs carry it too, so a cached older binary is never flashed.
+          #
+          # Each merged image is installed as two parts that skip 0x9000-0x10000 (nvs, phy_init):
+          # bootloader + partition table (0x0-0x9000) and the app (from 0x10000). Written whole from
+          # 0x0, the 0xFF fill between them erased Wi-Fi, settings, the clock calibration and the
+          # sync history on every install. The installer's "erase device" choice still wipes all.
+          part() {                                    # part <merged image> <published name> <label>
+            local size; size=$(stat -c%s "$1")
+            [ "$size" -gt 65536 ] || { echo "$1: $size bytes, too small"; exit 1; }
+            head -c 36864 "$1" > "_site/$2-boot.bin"
+            tail -c +65537 "$1" > "_site/$2-app.bin"
+            cp "$1" "_site/$2.bin"                    # whole image, for esptool or a full reflash
+            sed -e "s/__VERSION__/$3/g" -e "s/__BOOT__/$2-boot.bin?v=$SHA/g" \
+                -e "s/__APP__/$2-app.bin?v=$SHA/g" site/manifest.json > "_site/manifest-${2#firmware-}.json"
+          }
           for B in 175c 175 206; do
-            cp fw/firmware-$B.bin _site/firmware-$B.bin
-            sed -e "s/__VERSION__/$VER (build $SHA)/g" -e "s/__FIRMWARE__/firmware-$B.bin?v=$SHA/g" site/manifest.json > _site/manifest-$B.json
+            part fw/firmware-$B.bin firmware-$B "$VER (build $SHA)"
           done
           for B in 175c 175 206; do
             for V in fast slow; do
-              cp fw/firmware-lab-$B-$V.bin _site/
-              sed -e "s/__VERSION__/clock lab $VER $V (build $SHA)/g" -e "s/__FIRMWARE__/firmware-lab-$B-$V.bin?v=$SHA/g" site/manifest.json > _site/manifest-lab-$B-$V.json
+              part fw/firmware-lab-$B-$V.bin firmware-lab-$B-$V "clock lab $VER $V (build $SHA)"
             done
           done
           # Stable = last build confirmed on hardware. Older links (manifest.json / firmware.bin) get it too.
           read SREF SVER SBOARD < site/stable.txt
-          cp fw/firmware-stable.bin _site/firmware-stable.bin
-          sed -e "s/__VERSION__/$SVER (stable, build $SHA)/g" -e "s/__FIRMWARE__/firmware-stable.bin?v=$SHA/g" site/manifest.json > _site/manifest-stable.json
+          part fw/firmware-stable.bin firmware-stable "$SVER (stable, build $SHA)"
           cp _site/manifest-stable.json _site/manifest.json
           sed -i -e "s/__VERSION__/$VER/g" -e "s/__STABLE__/$SVER/g" _site/index.html
           ls -l _site
