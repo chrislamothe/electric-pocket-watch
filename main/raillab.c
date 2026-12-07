@@ -179,6 +179,15 @@ static void end_block(void)
              r.minutes);
 }
 
+static bool read_orig(void)
+{
+    if (!s_have_orig) {
+        s_have_orig = axp_reg_get(REG_DC, &s_orig[0]) && axp_reg_get(REG_LDO0, &s_orig[1]) &&
+                      axp_reg_get(REG_LDO1, &s_orig[2]);
+    }
+    return s_have_orig;
+}
+
 void raillab_init(i2c_master_bus_handle_t bus)
 {
     s_bus = bus;
@@ -208,15 +217,6 @@ void raillab_init(i2c_master_bus_handle_t bus)
         snprintf(s_status, sizeof(s_status), s_nrec ? "Rail test: done (%d blocks)" : "Rail test: not run",
                  s_nrec);
     }
-}
-
-static bool read_orig(void)
-{
-    if (!s_have_orig) {
-        s_have_orig = axp_reg_get(REG_DC, &s_orig[0]) && axp_reg_get(REG_LDO0, &s_orig[1]) &&
-                      axp_reg_get(REG_LDO1, &s_orig[2]);
-    }
-    return s_have_orig;
 }
 
 bool raillab_start(void)
