@@ -185,8 +185,7 @@ void raillab_init(i2c_master_bus_handle_t bus)
     if (!raillab_supported()) {
         return;
     }
-    s_have_orig = axp_reg_get(REG_DC, &s_orig[0]) && axp_reg_get(REG_LDO0, &s_orig[1]) &&
-                  axp_reg_get(REG_LDO1, &s_orig[2]);
+    read_orig();
     if (nvs_open("raillab", NVS_READWRITE, &s_nvs) != ESP_OK) {
         s_nvs = 0;
         return;
@@ -211,10 +210,24 @@ void raillab_init(i2c_master_bus_handle_t bus)
     }
 }
 
-void raillab_start(void)
+static bool read_orig(void)
 {
-    if (!raillab_supported() || !s_have_orig) {
-        return;
+    if (!s_have_orig) {
+        s_have_orig = axp_reg_get(REG_DC, &s_orig[0]) && axp_reg_get(REG_LDO0, &s_orig[1]) &&
+                      axp_reg_get(REG_LDO1, &s_orig[2]);
+    }
+    return s_have_orig;
+}
+
+bool raillab_start(void)
+{
+    if (!raillab_supported()) {
+        return false;
+    }
+    if (!read_orig()) {
+        snprintf(s_status, sizeof(s_status), "Rail test: power chip not readable");
+        ESP_LOGE(TAG, "%s", s_status);
+        return false;
     }
     memset(s_rec, 0, sizeof(s_rec));
     s_nrec = 0;
@@ -222,6 +235,7 @@ void raillab_start(void)
     s_active = true;
     save();
     begin_block();
+    return true;
 }
 
 void raillab_stop(void)

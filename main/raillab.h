@@ -20,7 +20,7 @@
 void raillab_init(i2c_master_bus_handle_t bus);
 bool raillab_supported(void);
 bool raillab_active(void);
-void raillab_start(void);
+bool raillab_start(void);    /* false: not started (status says why) */
 void raillab_stop(void);
 void raillab_screen_off(void);  /* after the panel is in standby */
 void raillab_screen_on(void);   /* before the panel is woken */

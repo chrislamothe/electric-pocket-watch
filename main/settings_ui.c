@@ -446,8 +446,11 @@ static void on_raillab(lv_event_t *e)
         raillab_stop();
         snprintf(s_note, sizeof(s_note), "Rail test stopped");
     } else {
-        raillab_start();
-        snprintf(s_note, sizeof(s_note), "Rail test started: about 19 h, unplugged");
+        if (raillab_start()) {
+            snprintf(s_note, sizeof(s_note), "Rail test started: about 19 h, unplugged");
+        } else {
+            snprintf(s_note, sizeof(s_note), "%s", raillab_status());
+        }
     }
     go(PAGE_SYSTEM);
 }
