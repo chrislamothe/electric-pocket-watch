@@ -20,6 +20,8 @@
 #include "touch.h"
 #include "clock.h"
 #include "evlog.h"
+#include "hal/usb_serial_jtag_ll.h"
+#include "raillab.h"
 #include "splash.h"
 #include "lowpower.h"
 
@@ -135,6 +137,7 @@ static void screen_on(const char *why)
              axp_vbus_good(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
     lowpower_off_end();
+    raillab_screen_on();                             /* rail test: every output back on first */
     lowpower_screen_on();                            /* panel out of deep standby, still dark */
     if (s_lvgl_paused) {
         esp_lv_adapter_resume();                     /* restart the LVGL worker and its tick */
@@ -169,6 +172,7 @@ static void screen_off(const char *why)
         ESP_LOGW(TAG, "LVGL pause timed out");
     }
     lowpower_screen_off();                           /* panel deep standby */
+    raillab_screen_off();                            /* rail test: this block's output off */
     lowpower_off_begin();
     s_screen_on = false;
 }
@@ -176,6 +180,18 @@ static void screen_off(const char *why)
 /* ---------------------------------------------------------------- USB power */
 
 /* Returns true when USB power has just been connected. */
+/* USB plugged in while the chip was in light sleep: the host's first enumeration got no answer and
+ * Windows reports "USB device not recognized" without retrying. Drop D+ for 150 ms (pull-up off,
+ * pull-down on) so the host sees a fresh attach now that the chip is awake. */
+static void usb_reannounce(void)
+{
+    usb_serial_jtag_pull_override_vals_t off = {.dp_pu = false, .dp_pd = true, .dm_pu = false, .dm_pd = true};
+    usb_serial_jtag_ll_phy_enable_pull_override(&off);
+    vTaskDelay(pdMS_TO_TICKS(150));
+    usb_serial_jtag_ll_phy_disable_pull_override();
+    evlog_add("usb_re", "", 0, 0);
+}
+
 static bool vbus_poll(void)
 {
     bool usb = axp_vbus_good();
@@ -504,7 +520,12 @@ static void run_screen_off(void)
     while (!s_screen_on) {
         wake_src_t w = wait_for_wake();
         clock_background();                          /* daily sync, if on: only with the screen off */
-        if (vbus_poll() && settings_get_int("chg_on", 1)) {
+        raillab_tick();                              /* rail test (2.06): block bookkeeping */
+        bool plugged = vbus_poll();
+        if (plugged) {
+            usb_reannounce();                        /* plugged in during sleep: make the host retry */
+        }
+        if (plugged && settings_get_int("chg_on", 1)) {
             buttons_sync_and_consume();
             battlog_note_wake(BATTLOG_WAKE_USB);
             screen_on("USB connected");

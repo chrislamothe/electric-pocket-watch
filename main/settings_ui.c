@@ -33,6 +33,7 @@
 #include "touch.h"
 #include "clock.h"
 #include "clock_rtc.h"
+#include "raillab.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -437,6 +438,19 @@ static void on_to_wifi(lv_event_t *e)     { (void)e; go(PAGE_WIFI); }
 static void on_to_display(lv_event_t *e)  { (void)e; go(PAGE_DISPLAY); }
 static void on_to_system(lv_event_t *e)   { (void)e; s_reset_armed = false; go(PAGE_SYSTEM); }
 static void on_to_time(lv_event_t *e)     { (void)e; go(PAGE_TIME); }
+
+static void on_raillab(lv_event_t *e)
+{
+    (void)e;
+    if (raillab_active()) {
+        raillab_stop();
+        snprintf(s_note, sizeof(s_note), "Rail test stopped");
+    } else {
+        raillab_start();
+        snprintf(s_note, sizeof(s_note), "Rail test started: about 19 h, unplugged");
+    }
+    go(PAGE_SYSTEM);
+}
 static void on_to_settime(lv_event_t *e)  { (void)e; go(PAGE_SETTIME); }
 
 static void on_auto_sync(lv_event_t *e)
@@ -717,6 +731,10 @@ static void build_system(void)
     lv_obj_t *info = label(s_list, buf, &lv_font_montserrat_16, COL_TEXT);
     lv_obj_set_width(info, lv_pct(100));
     lv_label_set_long_mode(info, LV_LABEL_LONG_MODE_WRAP);
+    if (raillab_supported()) {
+        item2(s_list, raillab_active() ? "Stop rail test" : "Start rail test", raillab_status(), COL_DIM,
+              on_raillab);
+    }
     item(s_list, "Send log over USB", on_dump, NULL);
     item(s_list, "Restart", on_restart, NULL);
     item(s_list, "Factory reset", on_factory_reset, NULL);

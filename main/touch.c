@@ -51,8 +51,9 @@ static esp_err_t chip_sleep(void)
 #endif
 }
 
-/* One reading. Returns false when the chip did not answer or the data is not valid. */
-static bool chip_read(bool *pressed, int *x, int *y)
+/* One reading: 1 = valid data, 0 = the chip answered but has no new data (the CST9217 marks its
+ * frame valid only while it has a report, so an idle panel reads as 0), -1 = I2C error. */
+static int chip_read(bool *pressed, int *x, int *y)
 {
 #if BOARD_TOUCH_CHIP == 9217
     /* Register 0xD000, 10 bytes; byte 6 = 0xAB when valid; first point: status 0x06 = finger down,
@@ -60,11 +61,14 @@ static bool chip_read(bool *pressed, int *x, int *y)
     const uint8_t reg[2] = {0xD0, 0x00};
     uint8_t d[10] = {0};
     if (i2c_master_transmit(s_dev, reg, sizeof(reg), 50) != ESP_OK) {
-        return false;
+        return -1;
     }
     vTaskDelay(pdMS_TO_TICKS(2));
-    if (i2c_master_receive(s_dev, d, sizeof(d), 50) != ESP_OK || d[6] != 0xAB) {
-        return false;
+    if (i2c_master_receive(s_dev, d, sizeof(d), 50) != ESP_OK) {
+        return -1;
+    }
+    if (d[6] != 0xAB) {
+        return 0;
     }
     *pressed = (d[5] & 0x7F) > 0 && (d[0] & 0x0F) == 0x06;
     *x = (d[1] << 4) | (d[3] >> 4);
@@ -74,7 +78,7 @@ static bool chip_read(bool *pressed, int *x, int *y)
     const uint8_t reg = 0x02;
     uint8_t d[5] = {0};
     if (i2c_master_transmit_receive(s_dev, &reg, 1, d, sizeof(d), 50) != ESP_OK) {
-        return false;
+        return -1;
     }
     int n = d[0] & 0x0F;
     *pressed = n > 0 && n <= 5;
@@ -85,7 +89,7 @@ static bool chip_read(bool *pressed, int *x, int *y)
     *x = BSP_LCD_H_RES - 1 - *x;
     *y = BSP_LCD_V_RES - 1 - *y;
 #endif
-    return true;
+    return 1;
 }
 
 /* Reset pulse (the chip ignores I2C while asleep) and sleep command, up to 3 attempts. */
@@ -108,7 +112,7 @@ static bool put_to_sleep(void)
 static void touch_task(void *arg)
 {
     (void)arg;
-    int misses = 0;
+    int misses = 0, idle = 0;
     for (;;) {
         if (s_want && !s_awake) {
             reset_pulse();
@@ -133,8 +137,16 @@ static void touch_task(void *arg)
         }
         bool pressed = false;
         int x = 0, y = 0;
-        if (chip_read(&pressed, &x, &y)) {
+        int got = chip_read(&pressed, &x, &y);
+        if (got == 0) {                                 /* answered, nothing to report: normal when idle */
             misses = 0;
+            if (++idle >= 50) {                         /* 1 s without a report: no finger */
+                s_pressed = false;
+                idle = 0;
+            }
+        } else if (got > 0) {
+            misses = 0;
+            idle = 0;
             if (pressed && x >= 0 && y >= 0 && x < BSP_LCD_H_RES && y < BSP_LCD_V_RES) {
                 s_x = (int16_t)x;
                 s_y = (int16_t)y;
@@ -142,7 +154,7 @@ static void touch_task(void *arg)
             } else {
                 s_pressed = false;
             }
-        } else if (++misses == 50) {                    /* 1 s without a valid answer */
+        } else if (++misses == 50) {                    /* 1 s of I2C errors: the chip is not answering */
             s_pressed = false;
             s_no_answer++;
             evlog_add("touch_na", "", axp_battery_mv(), (int32_t)s_no_answer);

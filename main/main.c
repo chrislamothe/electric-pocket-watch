@@ -19,6 +19,7 @@
 #include "battlog.h"
 #include "evlog.h"
 #include "crashlog.h"
+#include "raillab.h"
 #include "esp_system.h"
 #include "buttons.h"
 #include "controller.h"
@@ -77,7 +78,8 @@ void app_main(void)
 
     i2c_master_bus_handle_t bus = bsp_i2c_get_handle();
     board_init(bus);
-    parked_init(bus);                           /* accelerometer, audio: off for good */
+    parked_init(bus);
+    raillab_init(bus);                          /* 2.06 rail test: resumes a run in progress */                           /* accelerometer, audio: off for good */
     touch_init(bus);                            /* asleep except in the Settings menu */
     clock_init(bus);                            /* time source decided before the first log record */
     ESP_LOGI(TAG, "step: PMIC");

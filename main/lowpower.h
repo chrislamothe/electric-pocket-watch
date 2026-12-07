@@ -29,3 +29,5 @@ void lowpower_summary(char *buf, size_t len);
 void lowpower_dump(void);
 /* Screen-off time and light-sleep time since boot, including a screen-off period in progress. */
 void lowpower_totals(int64_t *off_us, int64_t *sleep_us);
+/* Panel wakes (reset + init) that failed since boot. */
+uint32_t lowpower_wake_failures(void);

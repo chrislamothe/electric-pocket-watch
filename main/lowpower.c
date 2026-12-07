@@ -263,3 +263,8 @@ void lowpower_summary(char *buf, size_t len)
                  (unsigned long)s_standby_failures, (unsigned long)s_wake_failures, (unsigned long)tf);
     }
 }
+
+uint32_t lowpower_wake_failures(void)
+{
+    return s_wake_failures;
+}

@@ -316,3 +316,13 @@ void axp_dump(void)
     }
     printf("\n");
 }
+
+bool axp_reg_get(uint8_t reg, uint8_t *v)
+{
+    return rd(reg, v);
+}
+
+bool axp_reg_set(uint8_t reg, uint8_t v)
+{
+    return s_axp && i2c_reg_write(s_axp, reg, v) == ESP_OK;
+}
