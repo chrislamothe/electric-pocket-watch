@@ -1,10 +1,11 @@
 /*
  * Settings menu drawn over the face. Touch works here and only here (main/touch.c wakes the
- * controller while the menu is open); the BOOT button works it too:
+ * controller while the menu is open); the PWR button works it too (0.16.5):
  *
- *   BOOT short  = move the highlight to the next item
- *   BOOT hold   = activate the highlighted item
- *   BOOT double = open / close the menu
+ *   PWR short  = move the highlight to the next item
+ *   PWR hold   = activate the highlighted item
+ *   PWR double = open / close the menu
+ *   BOOT short = screen off (closes the menu)
  *
  *   Settings ─┬─ Wi-Fi ─────┬─ status block (radio, saved network, last sync) - live
  *             │             ├─ Set time now
@@ -19,7 +20,8 @@
  *             │             ├─ Screen on: 5/10/20/30 s / always
  *             │             ├─ On while charging
  *             │             └─ Battery indicator
- *             ├─ System
+ *             ├─ System ────┬─ status block, rail test (2.06), send log, power off, restart,
+ *             │             └─ factory reset
  *             └─ Close
  *
  * A Wi-Fi network is saved from the install web page over USB (Improv, main/improv.c).
@@ -34,6 +36,7 @@
 #include "clock.h"
 #include "clock_rtc.h"
 #include "raillab.h"
+#include "controller.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -90,11 +93,12 @@ static volatile bool s_busy;
 static int s_focus;                 /* index of the highlighted button on this page */
 static char s_note[64];             /* one-shot message for the next page build */
 static bool s_reset_armed;          /* factory reset needs a second activation */
+static bool s_off_armed;            /* power off needs a second activation */
 
 static const int AWAKE_CHOICES[] = {5, 10, 20, 30, 0};   /* 0 = always on */
 static const int BRIGHT_CHOICES[] = {20, 40, 60, 80, 100};
 #define BRIGHT_COUNT ((int)(sizeof(BRIGHT_CHOICES) / sizeof(BRIGHT_CHOICES[0])))
-#define HINT "Touch, or BOOT: next / hold: select"
+#define HINT "Touch, or PWR: next / hold: select / 2x: close"
 #define AWAKE_COUNT ((int)(sizeof(AWAKE_CHOICES) / sizeof(AWAKE_CHOICES[0])))
 
 static void go(page_t page);
@@ -436,7 +440,7 @@ static void on_close(lv_event_t *e)
 static void on_to_main(lv_event_t *e)     { (void)e; go(PAGE_MAIN); }
 static void on_to_wifi(lv_event_t *e)     { (void)e; go(PAGE_WIFI); }
 static void on_to_display(lv_event_t *e)  { (void)e; go(PAGE_DISPLAY); }
-static void on_to_system(lv_event_t *e)   { (void)e; s_reset_armed = false; go(PAGE_SYSTEM); }
+static void on_to_system(lv_event_t *e)   { (void)e; s_reset_armed = s_off_armed = false; go(PAGE_SYSTEM); }
 static void on_to_time(lv_event_t *e)     { (void)e; go(PAGE_TIME); }
 
 static void on_raillab(lv_event_t *e)
@@ -511,6 +515,23 @@ static void on_dump(lv_event_t *e)
     set_status("Sending battery log over USB...");
     battlog_dump();
     set_status("Battery log sent (lines start with BATTLOG)");
+}
+
+static void on_power_off(lv_event_t *e)
+{
+    lv_obj_t *btn = lv_event_get_current_target_obj(e);
+    if (!s_off_armed) {
+        s_off_armed = true;
+        lv_obj_t *l = lv_obj_get_child(btn, 0);
+        if (l) {
+            lv_label_set_text(l, "Select again to power off");
+        }
+        lv_obj_set_style_bg_color(btn, lv_color_hex(0x5A2A1E), 0);
+        set_status("Press PWR to turn the watch on again");
+        return;
+    }
+    s_off_armed = false;
+    controller_request_power_off();                     /* carried out outside the display lock */
 }
 
 static void on_factory_reset(lv_event_t *e)
@@ -739,10 +760,10 @@ static void build_system(void)
               on_raillab);
     }
     item(s_list, "Send log over USB", on_dump, NULL);
+    item(s_list, "Power off", on_power_off, NULL);
     item(s_list, "Restart", on_restart, NULL);
     item(s_list, "Factory reset", on_factory_reset, NULL);
     item(s_list, "Back", on_to_main, NULL);
-    set_status("Hold PWR 3 s to power off; press PWR to turn on.");
 }
 
 static void build_cb(void *arg)

@@ -3,9 +3,9 @@
 #include <stdbool.h>
 
 /*
- * On-watch settings, operated with the BOOT button: Wi-Fi status and "set time now", display
- * settings, system. Opened and closed by a BOOT double press; BOOT short moves the highlight,
- * BOOT hold activates the highlighted item.
+ * On-watch settings, operated by touch or the PWR button: Wi-Fi status and "set time now", display
+ * settings, time, system. Opened and closed by a PWR double press; PWR short moves the highlight,
+ * PWR hold activates the highlighted item; BOOT turns the screen off.
  *
  * Functions without _nolock take the LVGL lock; _nolock variants are for LVGL callbacks.
  */

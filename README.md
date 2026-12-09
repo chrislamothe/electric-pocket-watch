@@ -21,19 +21,20 @@ dials, screen off until you wake it, Wi-Fi only for setting the clock. Supported
 - **Buttons, plus touch in Settings**: the watch is operated with BOOT and PWR. Touch works
   only while the Settings menu is open; the touch controller sleeps the rest of the time. The
   accelerometer and audio chips are not used and are powered down to save battery.
-- **The screen stays off until woken**: press BOOT or PWR. It stays lit 10 s after the last
-  button press (adjustable).
+- **BOOT turns the screen on and off; PWR does everything else.** Only BOOT wakes the watch. The
+  screen stays lit 10 s after the last button press (adjustable).
 - **Battery indicator**: twelve segments at the edge of the glass, one per hour. 12–1 is the first
   segment and 11–12 the last, so a full battery lights all twelve. When only 12–1 and 1–2 are left
   (about 17 % or less) they turn red. While charging the segments are blue; a full green ring means
   charging is complete.
 - **Charging**: plugging in turns the screen on, and it stays on while USB power is connected. After
   the normal screen-on time it dims to 20 %; a button press brightens it again (the first
-  BOOT press only brightens). PWR turns it off as usual. Can be turned off in Display settings.
-- **Time sync over Wi-Fi**: the watch syncs once at power-on and whenever you ask. It uses your saved
+  press of either button only brightens). BOOT turns it off as usual. Can be turned off in Display settings.
+- **Time sync over Wi-Fi**: the watch syncs once at power-on, automatically while the screen is off
+  (daily on the 1.75C, weekly on the clock-chip boards), and from Settings > Time > Sync now. It uses your saved
   network, or an open network if allowed. Wi-Fi is off the rest of the time.
-- **Settings on the watch**: double-press BOOT; press BOOT to move the highlight, hold it to
-  select. Live Wi-Fi status, brightness, screen-on time, battery indicator, restart and factory
+- **Settings on the watch**: double-press PWR; touch an item, or press PWR to move the highlight
+  and hold it to select. Live Wi-Fi status, brightness, screen-on time, battery indicator, restart and factory
   reset. The Wi-Fi network itself is saved from the install web page over USB.
 - **Recovers from hangs**: a watchdog reboots the watch if the firmware ever locks up.
 
@@ -55,8 +56,8 @@ Board differences the firmware handles (details in [boards/README.md](boards/REA
 `boards/<id>/board/include/board.h`):
 
 - **PWR button**: GPIO3 on the 1.75C, GPIO10 on the 2.06, but on the 1.75 / 1.75-B only through
-  the TCA9554 I/O expander, whose interrupt is not wired to the ESP32. There the PWR button can't
-  wake the chip directly, so while the screen is off the watch checks it every 200 ms.
+  the TCA9554 I/O expander, whose interrupt is not wired to the ESP32. Since 0.16.5 PWR is not a
+  wake source on any board (only BOOT wakes), so it is read only while the screen is on.
 - **IMU interrupt**: GPIO21 everywhere, but it carries INT2 on the 1.75 / 1.75-B (INT1 goes to
   the expander), so wake-on-motion is routed to INT2 there.
 - **Clock chip**: the 1.75 / 1.75-B and 2.06 have a PCF85063 on the AXP2101's always-on RTC
@@ -94,13 +95,15 @@ esptool.py --chip esp32s3 -p COM3 -b 460800 write_flash 0x0 fw/firmware-206.bin
 
 | Action | Result |
 |---|---|
-| **BOOT** or **PWR** press (screen off) | Wake |
-| **BOOT** press (screen on) | Next face (single press is read after ~0.35 s, to allow a double press) |
-| **BOOT** double press | Open or close Settings |
-| **BOOT** hold ~1 s | Sync the time now |
-| In Settings: **BOOT** press / hold | Highlight the next item / select it |
-| **PWR** press | Screen off |
-| **PWR** hold 3 s | Power off ("Hold to power off", then "Powering off"). Press PWR or plug in USB to power on. |
+| **BOOT** press (screen off) | Wake |
+| **BOOT** press (screen on, also in Settings) | Screen off |
+| **PWR** press | Next face (read after ~0.35 s, to allow a double press) |
+| **PWR** double press | Open or close Settings |
+| In Settings: **PWR** press / hold | Highlight the next item / select it |
+| **PWR** press (screen off) | Nothing: only BOOT wakes the watch |
+| Powered off: **PWR** press or USB | Power on |
+
+Power off is in **Settings > System > Power off** (select twice).
 
 ### Settings
 
@@ -111,7 +114,8 @@ esptool.py --chip esp32s3 -p COM3 -b 460800 write_flash 0x0 fw/firmware-206.bin
   - **Forget network**
 - **Display**: brightness (20 / 40 / 60 / 80 / 100 %), screen-on time (5 / 10 / 20 / 30 s / always), on while
   charging (default on), battery indicator on/off.
-- **System**: version, battery, **Restart**, **Factory reset** (select twice).
+- **System**: version, battery, **Send log over USB**, **Power off** (select twice), **Restart**,
+  **Factory reset** (select twice).
 
 The Wi-Fi network is set from the install page over USB: **Connect watch → Change Wi-Fi**.
 
@@ -119,7 +123,7 @@ The Wi-Fi network is set from the install page over USB: **Connect watch → Cha
 
 The 1.75C has no RTC chip, so its clock is lost on power-off; the 1.75 / 1.75-B and 2.06 keep
 time in their PCF85063 (see Hardware). The watch syncs from `pool.ntp.org` about 3 s after
-power-on and whenever you hold BOOT or use **Set time now**.
+power-on, automatically while the screen is off, and whenever you use **Sync now** or **Set time now**.
 A sync scans first and joins the saved network if it's in range. If that network isn't available,
 the watch tries up to three open networks, if allowed. Networks with a login page (hotels, cafés)
 usually block the time server; the watch reports that and moves on. Time zone: US Pacific with
@@ -192,8 +196,7 @@ tools/wifi.py       command-line Improv client, for debugging
 | AXP2101 IRQ | not routed | TCA9554 P5 | not routed |
 
 - The QMI8658 keeps power across ESP32 resets, so it is soft-reset before being powered down.
-- Light sleep uses per-pin GPIO wake, which allows the mixed polarity of the wake pins (BOOT low,
-  PWR high).
+- Light sleep wakes on BOOT (GPIO0, low level) through per-pin GPIO wake, plus the timer.
 - **Display memory**: Waveshare's BSP streams the PSRAM draw buffers to the panel through
   ~46 KB internal-RAM bounce buffers. Wi-Fi/lwIP buffers are moved to PSRAM and 128 KB of internal
   RAM is reserved. The SPI driver used to allocate a fresh internal-RAM copy for every strip;

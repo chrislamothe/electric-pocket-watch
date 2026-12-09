@@ -27,8 +27,6 @@
 
 static const char *TAG = "ctl";
 
-typedef enum { WAKE_NONE = 0, WAKE_BOOT, WAKE_PWR } wake_src_t;
-
 static bool s_screen_on = false;
 static uint32_t s_awake_ms = CONFIG_WATCH_AWAKE_MS;
 static bool s_lvgl_paused = false;
@@ -222,28 +220,25 @@ static void restore_from_dim(void)
     }
 }
 
-/* ---------------------------------------------------------------- PWR hold = power off */
+/* ---------------------------------------------------------------- power off (Settings) */
 
-#define POWER_OFF_HOLD_MS 3000
+/* Settings > System > Power off (0.16.5; until then a 3 s PWR hold). The PMIC is told to power off
+ * (0x10 bit0, the same path as the empty-battery shutdown); PWR or USB turns it on again. The
+ * board's own PMIC hold-to-power-off never worked on these watches. The request is raised from the
+ * LVGL callback and carried out here, outside the display lock. */
+static volatile bool s_power_off_req;
 
-/* Called at the long-press report (0.8 s). The board's own PMIC hold-to-power-off never worked on
- * this watch, so the firmware does it: keep holding to 3 s and the PMIC is told to power off
- * (0x10 bit0, the same path as the empty-battery shutdown). PWR or USB turns it on again. */
-static void power_off_if_held(void)
+void controller_request_power_off(void)
 {
-    faces_show_status("Hold to power off", 0);
-    int held = 800;
-    while (buttons_pwr_down_raw() && held < POWER_OFF_HOLD_MS) {
-        vTaskDelay(pdMS_TO_TICKS(20));
-        held += 20;
-    }
-    if (held < POWER_OFF_HOLD_MS) {
-        faces_show_status("", 1);                    /* released early: cancel */
-        buttons_sync_and_consume();
-        touch_activity();
-        return;
-    }
-    ESP_LOGW(TAG, "PWR held %d ms: powering off", POWER_OFF_HOLD_MS);
+    s_power_off_req = true;
+}
+
+static void power_off_now(void)
+{
+    s_power_off_req = false;
+    ESP_LOGW(TAG, "power off from Settings");
+    evlog_add("off_req", "settings", axp_battery_mv(), 0);
+    settings_ui_close();
     faces_show_status("Powering off", 0);
     battlog_sample("off");
     vTaskDelay(pdMS_TO_TICKS(1000));
@@ -262,48 +257,43 @@ static void run_screen_on(void)
 {
     uint32_t n = 0;
     while (s_screen_on) {
-        switch (buttons_poll()) {
+        if (s_power_off_req) {
+            power_off_now();
+        }
+        /* 0.16.5 map: BOOT = screen on/off only. PWR: short = next face (Settings: next item),
+         * double = open/close Settings, long = select in Settings. While dimmed (charging), the
+         * first press of either button only brightens. */
+        btn_evt_t ev = buttons_poll();
+        if (ev != BTN_EVT_NONE && s_dimmed) {
+            ESP_LOGI(TAG, "button: undim");
+            restore_from_dim();
+            touch_activity();
+            ev = BTN_EVT_NONE;
+        }
+        switch (ev) {
         case BTN_BOOT_SHORT:
-            if (s_dimmed) {
-                ESP_LOGI(TAG, "BOOT short: undim");      /* first press only brightens */
-                restore_from_dim();
-            } else if (settings_ui_is_open()) {
+            screen_off("BOOT");
+            return;
+        case BTN_PWR_SHORT:
+            if (settings_ui_is_open()) {
                 settings_ui_next();                      /* move the highlight */
             } else {
-                ESP_LOGI(TAG, "BOOT short: next face");
+                ESP_LOGI(TAG, "PWR short: next face");
                 faces_next();
             }
             touch_activity();
             break;
-        case BTN_BOOT_DOUBLE:
-            ESP_LOGI(TAG, "BOOT double: settings");
+        case BTN_PWR_DOUBLE:
+            ESP_LOGI(TAG, "PWR double: settings");
             settings_ui_toggle();
             touch_activity();
             break;
-        case BTN_BOOT_LONG:
-        {
-            restore_from_dim();
+        case BTN_PWR_LONG:
             if (settings_ui_is_open()) {
                 settings_ui_select();                    /* activate the highlighted item */
                 buttons_sync_and_consume();
                 touch_activity();
-                break;
             }
-            ESP_LOGI(TAG, "BOOT long: Wi-Fi time sync");
-            evlog_add("sync", "user", 0, 0);
-            faces_show_status("Syncing time...", 0);
-            net_result_t r = net_sync_time();
-            ESP_LOGI(TAG, "time sync: %s", net_result_text(r));
-            faces_show_status(net_result_text(r), 3000);
-            buttons_sync_and_consume();
-            touch_activity();
-            break;
-        }
-        case BTN_PWR_SHORT:
-            screen_off("PWR");
-            return;
-        case BTN_PWR_LONG:
-            power_off_if_held();
             break;
         default:
             break;
@@ -361,59 +351,35 @@ static void run_screen_on(void)
 
 /* ---------------------------------------------------------------- screen-off cycle */
 
-/* A button that reads pressed for 3 s when the screen goes off is treated as stuck (or leaning on
+/* 0.16.5: only BOOT wakes the screen. PWR is not a wake source on any board, so the 1.75 / 1.75-B
+ * (PWR behind the I/O expander) no longer wakes every second to read it, and a PWR press with the
+ * screen off does nothing. BOOT is GPIO0 on every board and wakes light sleep directly.
+ *
+ * A BOOT that reads pressed for 3 s when the screen goes off is treated as stuck (or leaning on
  * something in a pocket): it is ignored as a wake source until it reads released again, instead of
  * waking the screen over and over. */
-static bool s_ignore_boot, s_ignore_pwr;
+static bool s_ignore_boot;
 static uint32_t s_false_wakes;
-static bool s_pwr_latched;           /* PMIC saw a PWR press since the last poll */
-static bool s_pwr_latch_ok;          /* latch confirmed at boot (1.75 / 1.75-B) */
 
-void controller_set_pwr_latch(bool ok)
+static bool boot_wake(void)
 {
-    s_pwr_latch_ok = ok;
-    if (!ok) {
-        ESP_LOGW(TAG, "PWR latch unavailable: polling PWR every 200 ms");
-    }
-}
-
-static wake_src_t wake_pins(void)
-{
-    bool boot = buttons_boot_down_raw(), pwr = buttons_pwr_down_raw();
+    bool boot = buttons_boot_down_raw();
     if (s_ignore_boot && !boot) {
         s_ignore_boot = false;
         ESP_LOGI(TAG, "BOOT released: wakes the screen again");
     }
-    if (s_ignore_pwr && !pwr) {
-        s_ignore_pwr = false;
-        ESP_LOGI(TAG, "PWR released: wakes the screen again");
-    }
-    if (boot && !s_ignore_boot) {
-        return WAKE_BOOT;
-    }
-    if (pwr && !s_ignore_pwr) {
-        return WAKE_PWR;
-    }
-    return WAKE_NONE;
+    return boot && !s_ignore_boot;
 }
 
-/* A press must hold for 50 ms to count: a glitch on a button pin does not light the screen. */
-static bool wake_confirmed(wake_src_t w)
+/* A press must hold for 50 ms to count: a glitch on the pin does not light the screen. */
+static bool wake_confirmed(void)
 {
-    if (w == WAKE_PWR && s_pwr_latched) {
-        /* Pressed and already released: the level can no longer be checked. Whether contact bounce
-         * or noise alone can set the latch is not verified on hardware; false PWR wakes show in
-         * the wake counts on Settings > System. */
-        s_pwr_latched = false;
-        return true;
-    }
     for (int i = 0; i < 5; i++) {
         vTaskDelay(pdMS_TO_TICKS(10));
-        if (wake_pins() != w) {
+        if (!boot_wake()) {
             s_false_wakes++;
-            evlog_add("glitch", w == WAKE_BOOT ? "BOOT" : "PWR", (int32_t)s_false_wakes, 0);
-            ESP_LOGW(TAG, "%s glitch ignored (%lu so far)", w == WAKE_BOOT ? "BOOT" : "PWR",
-                     (unsigned long)s_false_wakes);
+            evlog_add("glitch", "BOOT", (int32_t)s_false_wakes, 0);
+            ESP_LOGW(TAG, "BOOT glitch ignored (%lu so far)", (unsigned long)s_false_wakes);
             return false;
         }
     }
@@ -427,13 +393,10 @@ static void wait_buttons_released(int max_ms)
     }
 }
 
-/* Light sleep until BOOT (low) or PWR (high) is pressed. Per-pin wake levels
- * are supported by gpio_wakeup_enable() in light sleep (ESP-IDF sleep_modes docs), which is what
- * allows the mixed polarity. Where PWR is not on a GPIO (1.75 / 1.75-B: I/O expander without a
- * routed interrupt), the timer wakes the chip every BOARD_PWR_POLL_MS to read it. While USB power
- * is present the watch only idles, so the serial log survives, unless CONFIG_WATCH_SLEEP_ON_USB
- * is set. */
-static wake_src_t wait_for_wake(void)
+/* Light sleep until BOOT (low), the battery-log sample, or the clock (1.75C sleep cap, daily
+ * sync). While USB power is present the watch only idles, so the serial log survives, unless
+ * CONFIG_WATCH_SLEEP_ON_USB is set. Returns true when BOOT is pressed. */
+static bool wait_for_wake(void)
 {
 #ifdef CONFIG_WATCH_SLEEP_ON_USB
     bool light = true;
@@ -446,53 +409,33 @@ static wake_src_t wait_for_wake(void)
     if (light) {
         if (!s_ignore_boot) {
             gpio_wakeup_enable(PIN_BOOT, GPIO_INTR_LOW_LEVEL);
+            esp_sleep_enable_gpio_wakeup();
         }
-#if BOARD_PIN_PWR >= 0
-        if (!s_ignore_pwr) {
-            gpio_wakeup_enable((gpio_num_t)BOARD_PIN_PWR, GPIO_INTR_HIGH_LEVEL);
-        }
-#endif
-        esp_sleep_enable_gpio_wakeup();
         uint64_t wake_us = battlog_us_until_due();              /* battery log sample */
         uint64_t time_us = clock_us_until_due();                /* 1.75C sleep cap, daily sync */
         if (time_us < wake_us) {
             wake_us = time_us < 1000 ? 1000 : time_us;
         }
-        if ((s_ignore_boot || s_ignore_pwr) && wake_us > 1000000) {
+        if (s_ignore_boot && wake_us > 1000000) {
             wake_us = 1000000;                                  /* look for the stuck button's release */
         }
-#if BOARD_PWR_POLL_MS > 0
-        const uint64_t poll_us = (uint64_t)(s_pwr_latch_ok ? BOARD_PWR_POLL_MS : 200) * 1000;
-        if (wake_us > poll_us) {
-            wake_us = poll_us;                                   /* read PWR (not a wake pin) */
-        }
-#endif
         esp_sleep_enable_timer_wakeup(wake_us);
         lowpower_sleep_begin();
         esp_err_t r = clock_light_sleep();           /* sleep-clock error removed from the bridge */
         lowpower_sleep_end(r == ESP_OK);
         gpio_wakeup_disable(PIN_BOOT);
-#if BOARD_PIN_PWR >= 0
-        gpio_wakeup_disable((gpio_num_t)BOARD_PIN_PWR);
-#endif
         if (r == ESP_ERR_INVALID_STATE) {
             vTaskDelay(pdMS_TO_TICKS(50));           /* clock reading the RTC (up to 1.3 s) */
         } else if (r != ESP_OK) {
             vTaskDelay(pdMS_TO_TICKS(10));           /* rejected: a wake level was already active */
         }
     } else {
-        for (int i = 0; i < 20 && wake_pins() == WAKE_NONE; i++) {
+        for (int i = 0; i < 20 && !boot_wake(); i++) {
             vTaskDelay(pdMS_TO_TICKS(10));
         }
     }
-    wake_src_t w = wake_pins();
-#if BOARD_PWR_POLL_MS > 0
-    if (w == WAKE_NONE && s_pwr_latch_ok && axp_pkey_pressed_latched()) {
-        s_pwr_latched = true;                        /* pressed and released between polls */
-        w = WAKE_PWR;
-    }
-#endif
-    if (w == WAKE_NONE && battlog_due()) {
+    bool w = boot_wake();
+    if (!w && battlog_due()) {
         battlog_sample(light ? "sleep" : "idle");
         check_empty(axp_rest_mv());
     }
@@ -501,24 +444,14 @@ static wake_src_t wait_for_wake(void)
 
 static void run_screen_off(void)
 {
-    wait_buttons_released(3000);                     /* a held button would reject every sleep */
+    wait_buttons_released(3000);                     /* a held BOOT would reject every sleep */
     if (buttons_boot_down_raw()) {
         s_ignore_boot = true;
         evlog_add("stuck", "BOOT", 0, 0);
         ESP_LOGW(TAG, "BOOT reads pressed 3 s after screen off: ignored until released");
     }
-    if (buttons_pwr_down_raw()) {
-        s_ignore_pwr = true;
-        evlog_add("stuck", "PWR", 0, 0);
-        ESP_LOGW(TAG, "PWR reads pressed 3 s after screen off: ignored until released");
-    }
-#if BOARD_PWR_POLL_MS > 0
-    vTaskDelay(pdMS_TO_TICKS(50));                   /* let release bounce settle first */
-    axp_pkey_pressed_latched();                      /* drop presses made while the screen was on */
-    s_pwr_latched = false;
-#endif
     while (!s_screen_on) {
-        wake_src_t w = wait_for_wake();
+        bool w = wait_for_wake();
         clock_background();                          /* daily sync, if on: only with the screen off */
         raillab_tick();                              /* rail test (2.06): block bookkeeping */
         bool plugged = vbus_poll();
@@ -531,11 +464,11 @@ static void run_screen_off(void)
             screen_on("USB connected");
             break;
         }
-        if (w != WAKE_NONE && wake_confirmed(w)) {
+        if (w && wake_confirmed()) {
             buttons_sync_and_consume();              /* this press only wakes the screen */
-            battlog_note_wake(w == WAKE_BOOT ? BATTLOG_WAKE_BOOT : BATTLOG_WAKE_PWR);
-            screen_on(w == WAKE_BOOT ? "BOOT" : "PWR");
-            s_ignore_boot = s_ignore_pwr = false;
+            battlog_note_wake(BATTLOG_WAKE_BOOT);
+            screen_on("BOOT");
+            s_ignore_boot = false;
         }
     }
 }

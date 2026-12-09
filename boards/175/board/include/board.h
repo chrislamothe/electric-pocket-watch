@@ -12,8 +12,8 @@
  * Differences from the 1.75C that matter here (schematic + Waveshare HARDWARE_REFERENCE.md):
  * - LCD reset GPIO39, touch reset GPIO40 (1.75C: GPIO1 / GPIO2); handled by the board package.
  * - The PWR state (SYS_OUT) is on TCA9554 P4, not on a GPIO, and the TCA9554 INT output is not
- *   connected to the ESP32. PWR therefore cannot wake light sleep directly: while the screen is
- *   off the watch wakes every BOARD_PWR_POLL_MS to read it. BOOT wakes it directly.
+ *   connected to the ESP32, so PWR cannot wake light sleep. Since 0.16.5 only BOOT wakes the
+ *   screen on every board; PWR is read through the expander only while the screen is on.
  * - QMI8658 INT1 goes to TCA9554 P6; INT2 goes straight to GPIO21 (the accelerometer is unused).
  * - PCF85063 RTC at 0x51, kept running from the AXP2101 RTC supply.
  */
@@ -23,7 +23,6 @@
 
 #define BOARD_PIN_BOOT        0     /* active low, 10K pull-up */
 #define BOARD_PIN_PWR         -1    /* SYS_OUT on TCA9554 P4 */
-#define BOARD_PWR_POLL_MS     1000  /* the PMIC latches presses in between (axp_pkey_pressed_latched) */
 #define BOARD_PIN_IMU_INT     21    /* QMI8658 INT2; unused, pulled down */
 #define BOARD_PIN_TOUCH_RST   BSP_LCD_TOUCH_RST     /* GPIO40 */
 #define BOARD_TOUCH_CHIP      9217  /* CST9217: asleep except in Settings (main/touch.c) */

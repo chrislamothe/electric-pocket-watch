@@ -14,7 +14,6 @@
 
 #define BOARD_PIN_BOOT        0     /* active low, 10K pull-up */
 #define BOARD_PIN_PWR         3     /* SYS_OUT: high while PWR is held; -1 = not on a GPIO */
-#define BOARD_PWR_POLL_MS     0     /* PWR wakes light sleep through its GPIO */
 #define BOARD_PIN_IMU_INT     21    /* QMI8658 INT1; unused, pulled down */
 #define BOARD_PIN_TOUCH_RST   BSP_LCD_TOUCH_RST     /* GPIO2 */
 #define BOARD_TOUCH_CHIP      9217  /* CST9217: asleep except in Settings (main/touch.c) */

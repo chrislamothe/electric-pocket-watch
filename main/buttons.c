@@ -7,8 +7,8 @@
 #define LONG_PRESS_MS    800
 #define DOUBLE_PRESS_MS  350
 
-static bool s_boot_pending;          /* one BOOT short press seen, waiting for a second */
-static int64_t s_boot_pending_ms;
+static bool s_pwr_pending;           /* one PWR short press seen, waiting for a second */
+static int64_t s_pwr_pending_ms;
 
 typedef struct {
     gpio_num_t pin;                 /* GPIO_NUM_NC: read through board_pwr_down() */
@@ -61,7 +61,7 @@ static void sync_one(button_t *b)
 
 void buttons_sync_and_consume(void)
 {
-    s_boot_pending = false;
+    s_pwr_pending = false;
     sync_one(&s_boot);
     sync_one(&s_pwr);
 }
@@ -100,31 +100,32 @@ static int step(button_t *b)
 
 btn_evt_t buttons_poll(void)
 {
-    int r = step(&s_pwr);
+    /* BOOT has no double press, so its short press is reported at release, without delay. */
+    int r = step(&s_boot);
     if (r == 1) {
-        return BTN_PWR_SHORT;
+        return BTN_BOOT_SHORT;
     }
     if (r == 2) {
-        return BTN_PWR_LONG;
+        return BTN_BOOT_LONG;
     }
-    r = step(&s_boot);
+    r = step(&s_pwr);
     int64_t t = now_ms();
     if (r == 1) {
-        if (s_boot_pending) {
-            s_boot_pending = false;
-            return BTN_BOOT_DOUBLE;
+        if (s_pwr_pending) {
+            s_pwr_pending = false;
+            return BTN_PWR_DOUBLE;
         }
-        s_boot_pending = true;
-        s_boot_pending_ms = t;
+        s_pwr_pending = true;
+        s_pwr_pending_ms = t;
         return BTN_EVT_NONE;
     }
     if (r == 2) {
-        s_boot_pending = false;
-        return BTN_BOOT_LONG;
+        s_pwr_pending = false;
+        return BTN_PWR_LONG;
     }
-    if (s_boot_pending && !s_boot.down && (t - s_boot_pending_ms) >= DOUBLE_PRESS_MS) {
-        s_boot_pending = false;
-        return BTN_BOOT_SHORT;
+    if (s_pwr_pending && !s_pwr.down && (t - s_pwr_pending_ms) >= DOUBLE_PRESS_MS) {
+        s_pwr_pending = false;
+        return BTN_PWR_SHORT;
     }
     return BTN_EVT_NONE;
 }

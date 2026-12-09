@@ -179,39 +179,26 @@ void axp_configure_power_key(void)
     ESP_LOGI(TAG, "power key: 0x22=%02X 0x27=%02X (hold PWR %d s to power off)", en, lvl, 4 + 2 * ((lvl >> 2) & 3));
 }
 
-/* Power-key press latch. AXP2101 IRQ enable 2 (0x41) bit 1 = POWERON negative edge (key pressed),
- * status 2 (0x49) same bit, write 1 to clear (XPowersLib AXP2101 IRQ map). The status bit latches
- * whether or not the IRQ pin reaches the ESP32, so a press is not missed between slow polls. */
-#define AXP_INTEN2   0x41
-#define AXP_INTSTS2  0x49
-#define AXP_PKEY_NEG 0x02
-
-bool axp_pkey_latch_enable(void)
+/* PMIC interrupts. Nothing in the firmware uses the AXP2101 IRQ output (0.16.5: PWR no longer wakes
+ * the watch, so the 1.75 power-key latch is gone). The power-on enables (0x40-0x42) leave many
+ * sources armed; an enabled status bit (0x48-0x4A, write 1 to clear) that is never cleared holds the
+ * open-drain IRQ line low for as long as it stays set. The line is routed only on the 1.75 / 1.75-B
+ * (TCA9554 P5), so this matters there at most; disabling every source and clearing the status keeps
+ * it released on every board. Register map per XPowersLib (INTEN1-3 0x40-0x42, INTSTS1-3 0x48-0x4A). */
+void axp_irq_quiet(void)
 {
-    uint8_t en = 0, check = 0;
-    if (!s_axp || i2c_reg_read(s_axp, AXP_INTEN2, &en, 1) != ESP_OK) {
-        return false;
+    if (!s_axp) {
+        return;
     }
-    if (i2c_reg_write(s_axp, AXP_INTEN2, en | AXP_PKEY_NEG) != ESP_OK ||
-        i2c_reg_read(s_axp, AXP_INTEN2, &check, 1) != ESP_OK || !(check & AXP_PKEY_NEG)) {
-        ESP_LOGW(TAG, "power-key latch not enabled (0x41 = 0x%02X)", check);
-        return false;
+    uint8_t st[3] = {0};
+    for (int i = 0; i < 3; i++) {
+        rd((uint8_t)(0x48 + i), &st[i]);
     }
-    if (i2c_reg_write(s_axp, AXP_INTSTS2, AXP_PKEY_NEG) != ESP_OK) {   /* start clear */
-        return false;
+    ESP_LOGI(TAG, "IRQ status at boot: 48=%02X 49=%02X 4A=%02X", st[0], st[1], st[2]);
+    for (int i = 0; i < 3; i++) {
+        i2c_reg_write(s_axp, (uint8_t)(0x40 + i), 0x00);
+        i2c_reg_write(s_axp, (uint8_t)(0x48 + i), 0xFF);
     }
-    ESP_LOGI(TAG, "power-key latch enabled (0x41 = 0x%02X)", check);
-    return true;
-}
-
-bool axp_pkey_pressed_latched(void)
-{
-    uint8_t st = 0;
-    if (!s_axp || i2c_reg_read(s_axp, AXP_INTSTS2, &st, 1) != ESP_OK || !(st & AXP_PKEY_NEG)) {
-        return false;
-    }
-    i2c_reg_write(s_axp, AXP_INTSTS2, AXP_PKEY_NEG);
-    return true;
 }
 
 static int s_rest_mv = -1;
@@ -306,7 +293,7 @@ void axp_dump(void)
     /* 0x61-0x64: precharge, constant charge current, termination current, charge voltage. The
      * charge current is the AXP2101 power-on value (never written here); with it, the charge
      * curve in BATTLOG gives the battery capacity. */
-    static const uint8_t regs[] = {0x00, 0x01, 0x10, 0x18, 0x40, 0x41, 0x42, 0x61, 0x62, 0x63, 0x64, 0x80,
+    static const uint8_t regs[] = {0x00, 0x01, 0x10, 0x18, 0x40, 0x41, 0x42, 0x48, 0x49, 0x4A, 0x61, 0x62, 0x63, 0x64, 0x80,
                                    0x82, 0x83, 0x84, 0x85, 0x86, 0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96,
                                    0x97, 0x98, 0x99, 0x9A};
     printf("SYSTEM,axp");

@@ -86,9 +86,7 @@ void app_main(void)
         ESP_LOGE(TAG, "PMIC not available");
     } else {
         axp_configure_power_key();
-#if BOARD_PWR_POLL_MS > 0
-        controller_set_pwr_latch(axp_pkey_latch_enable());   /* PWR not on a GPIO: PMIC latches presses */
-#endif
+        axp_irq_quiet();                        /* no PMIC interrupt is used: none may hold IRQ low */
         battlog_init();
         battlog_sample("boot");
         raillab_init(bus);                      /* 2.06 rail test (needs the PMIC): resumes a run */
