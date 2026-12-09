@@ -96,7 +96,8 @@ esptool.py --chip esp32s3 -p COM3 -b 460800 write_flash 0x0 fw/firmware-206.bin
 | Action | Result |
 |---|---|
 | **BOOT** press (screen off) | Wake |
-| **BOOT** press (screen on, also in Settings) | Screen off |
+| **BOOT** press (screen on) | Screen off |
+| In Settings: **BOOT** press | Back to the watch face (press again to turn the screen off) |
 | **PWR** press | Next face (read after ~0.35 s, to allow a double press) |
 | **PWR** double press | Open or close Settings |
 | In Settings: **PWR** press / hold | Highlight the next item / select it |

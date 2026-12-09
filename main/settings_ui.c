@@ -5,7 +5,7 @@
  *   PWR short  = move the highlight to the next item
  *   PWR hold   = activate the highlighted item
  *   PWR double = open / close the menu
- *   BOOT short = screen off (closes the menu)
+ *   BOOT short = close the menu, back to the watch face (a second BOOT turns the screen off)
  *
  *   Settings ─┬─ Wi-Fi ─────┬─ status block (radio, saved network, last sync) - live
  *             │             ├─ Set time now

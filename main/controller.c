@@ -260,7 +260,8 @@ static void run_screen_on(void)
         if (s_power_off_req) {
             power_off_now();
         }
-        /* 0.16.5 map: BOOT = screen on/off only. PWR: short = next face (Settings: next item),
+        /* 0.16.5 map: BOOT = screen on/off (in Settings: back to the face; a second BOOT turns the
+         * screen off). PWR: short = next face (Settings: next item),
          * double = open/close Settings, long = select in Settings. While dimmed (charging), the
          * first press of either button only brightens. */
         btn_evt_t ev = buttons_poll();
@@ -272,6 +273,12 @@ static void run_screen_on(void)
         }
         switch (ev) {
         case BTN_BOOT_SHORT:
+            if (settings_ui_is_open()) {
+                ESP_LOGI(TAG, "BOOT in Settings: back to the face");
+                settings_ui_close();
+                touch_activity();
+                break;
+            }
             screen_off("BOOT");
             return;
         case BTN_PWR_SHORT:

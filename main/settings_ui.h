@@ -5,7 +5,7 @@
 /*
  * On-watch settings, operated by touch or the PWR button: Wi-Fi status and "set time now", display
  * settings, time, system. Opened and closed by a PWR double press; PWR short moves the highlight,
- * PWR hold activates the highlighted item; BOOT turns the screen off.
+ * PWR hold activates the highlighted item; BOOT closes the menu.
  *
  * Functions without _nolock take the LVGL lock; _nolock variants are for LVGL callbacks.
  */
