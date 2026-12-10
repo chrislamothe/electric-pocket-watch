@@ -1,0 +1,46 @@
+name: decode backtrace
+
+# Turns a CRASH backtrace from a watch log into function names and source lines, using the ELF
+# that the given build run uploaded (elf-<board>). Run from the Actions tab or:
+#   gh workflow run decode.yml -f run_id=RUN_ID -f board=175 -f addrs="0x420e771a 0x420275c1"
+# The result is printed in the job log and the job summary.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Build run that produced the firmware (its ELF artifact is used)
+        required: true
+      board:
+        description: Board (175c, 175, 206)
+        required: true
+      addrs:
+        description: Backtrace addresses, space-separated
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  decode:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.5.5
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: elf-${{ inputs.board }}
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: elf
+      - name: addr2line
+        shell: bash
+        env:
+          ADDRS: ${{ inputs.addrs }}
+        run: |
+          . $IDF_PATH/export.sh > /dev/null
+          ELF=$(ls elf/*.elf)
+          sha256sum "$ELF"
+          OUT=$(xtensa-esp32s3-elf-addr2line -pfiaC -e "$ELF" $ADDRS)
+          echo "$OUT"
+          { echo '```'; echo "$OUT"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
