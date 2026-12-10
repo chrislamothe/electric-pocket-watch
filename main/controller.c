@@ -22,6 +22,7 @@
 #include "evlog.h"
 #include "hal/usb_serial_jtag_ll.h"
 #include "raillab.h"
+#include "sleeplab.h"
 #include "splash.h"
 #include "lowpower.h"
 
@@ -136,6 +137,7 @@ static void screen_on(const char *why)
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
     lowpower_off_end();
     raillab_screen_on();                             /* rail test: every output back on first */
+    sleeplab_screen_on();                            /* LAB sleep test: undo the block's variant */
     lowpower_screen_on();                            /* panel out of deep standby, still dark */
     if (s_lvgl_paused) {
         esp_lv_adapter_resume();                     /* restart the LVGL worker and its tick */
@@ -171,6 +173,7 @@ static void screen_off(const char *why)
     }
     lowpower_screen_off();                           /* panel deep standby */
     raillab_screen_off();                            /* rail test: this block's output off */
+    sleeplab_screen_off();                           /* LAB sleep test: block start or variant; may deep sleep */
     lowpower_off_begin();
     s_screen_on = false;
 }
@@ -461,6 +464,7 @@ static void run_screen_off(void)
         bool w = wait_for_wake();
         clock_background();                          /* daily sync, if on: only with the screen off */
         raillab_tick();                              /* rail test (2.06): block bookkeeping */
+        sleeplab_tick();                             /* LAB sleep test: block bookkeeping; may deep sleep */
         bool plugged = vbus_poll();
         if (plugged) {
             usb_reannounce();                        /* plugged in during sleep: make the host retry */
@@ -483,7 +487,11 @@ static void run_screen_off(void)
 void controller_run(void)
 {
     s_vbus = axp_vbus_good();
-    screen_on("boot");
+    if (sleeplab_quiet_boot()) {
+        screen_off("lab");                           /* LAB: the deep-sleep block's timer: stay dark */
+    } else {
+        screen_on("boot");
+    }
     while (1) {
         if (s_screen_on) {
             run_screen_on();

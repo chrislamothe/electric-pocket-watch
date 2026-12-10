@@ -20,6 +20,7 @@
 #include "evlog.h"
 #include "crashlog.h"
 #include "raillab.h"
+#include "sleeplab.h"
 #include "esp_system.h"
 #include "buttons.h"
 #include "controller.h"
@@ -64,6 +65,7 @@ void app_main(void)
     settings_ui_init();
 
     ESP_ERROR_CHECK(bsp_i2c_init());
+    sleeplab_early(bsp_i2c_get_handle());       /* LAB: after the deep-sleep block, before the display */
 #if CONFIG_WATCH_CLOCK_LAB
     clocklab_run(bsp_i2c_get_handle());         /* lab firmware: never returns, no display */
 #endif
@@ -89,7 +91,8 @@ void app_main(void)
         axp_irq_quiet();                        /* no PMIC interrupt is used: none may hold IRQ low */
         battlog_init();
         battlog_sample("boot");
-        raillab_init(bus);                      /* 2.06 rail test (needs the PMIC): resumes a run */
+        raillab_init(bus);                      /* 2.06 rail test (needs the PMIC): results only */
+        sleeplab_init();                        /* LAB sleep test (PMIC, clock): resumes a run */
         controller_check_empty_at_boot();
     }
     buttons_init();
@@ -106,6 +109,8 @@ void app_main(void)
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 
-    xTaskCreate(boot_sync_task, "boot_sync", 6144, NULL, 3, NULL);
+    if (!sleeplab_quiet_boot()) {               /* LAB: no Wi-Fi after the deep-sleep block's timer */
+        xTaskCreate(boot_sync_task, "boot_sync", 6144, NULL, 3, NULL);
+    }
     controller_run();
 }

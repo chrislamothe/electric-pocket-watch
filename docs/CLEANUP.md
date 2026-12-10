@@ -9,6 +9,11 @@ this list whenever something temporary goes in.
 | Item | Where | Added | Remove when |
 |---|---|---|---|
 | Rail test (block rotation, Settings item, `RAILLAB` lines) | `main/raillab.c/.h`, `controller.c` hooks, `settings_ui.c` `on_raillab`, `battlog.c` `raillab_dump()`, `main.c` `raillab_init()` | 0.16.3 | The 2.06 drain cause is found and a permanent "output off during sleep" replaces it |
+| Sleep test (block rotation, deep-sleep block, quiet boot, Settings item, `SLEEPLAB` lines) | `main/sleeplab.c/.h`; hooks in `main.c` (`sleeplab_early`, `sleeplab_init`, boot-sync skip), `controller.c` (screen on/off, tick, quiet boot), `settings_ui.c` `on_sleeplab`, `battlog.c` `sleeplab_dump()` | 0.16.7 | The 1.75 / 2.06 sleep drain is found and the fix is permanent |
+| Panel re-standby helper | `lowpower_panel_restandby()` in `main/lowpower.c` | 0.16.7 | With the sleep test |
+| `sleeplab` NVS namespace on 1.75 / 2.06 units | NVS | 0.16.7 | Erase once on boot in the cleanup build |
+| Rail test Settings item | removed in 0.16.7 (results still dumped) | 0.16.7 | Remove the rest with the rail test |
+| Crash-decode workflow | `.github/workflows/decode.yml` | 0.16.6 | Keep: useful for any crash log |
 | Raw AXP register access | `axp_reg_get/set()` in `main/axp.c/.h` | 0.16.3 | With the rail test (keep only if the permanent fix needs it) |
 | Panel wake-failure accessor | `lowpower_wake_failures()` | 0.16.3 | With the rail test |
 | `raillab` NVS namespace on 2.06 units | NVS | 0.16.3 | Erase once on boot in the cleanup build |

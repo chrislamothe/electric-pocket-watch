@@ -31,3 +31,4 @@ void lowpower_dump(void);
 void lowpower_totals(int64_t *off_us, int64_t *sleep_us);
 /* Panel wakes (reset + init) that failed since boot. */
 uint32_t lowpower_wake_failures(void);
+void lowpower_panel_restandby(void);   /* LAB (sleep test): out of reset, back into deep standby */

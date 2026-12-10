@@ -139,6 +139,25 @@ void lowpower_screen_off(void)
     }
 }
 
+/* LAB (sleep test, lcd variant): the panel was held in reset with the screen off; release it and
+ * put it back into deep standby, the screen still off. */
+void lowpower_panel_restandby(void)
+{
+    if (bsp_display_lock(1000) != ESP_OK) {
+        ESP_LOGW(TAG, "display lock timeout: panel left in reset");
+        return;
+    }
+    esp_err_t e = reset_and_init();
+    if (e == ESP_OK) {
+        e = enter_standby();
+    }
+    bsp_display_unlock();
+    s_standby = true;
+    if (e != ESP_OK) {
+        ESP_LOGW(TAG, "panel re-standby failed: %s", esp_err_to_name(e));
+    }
+}
+
 void lowpower_screen_on(void)
 {
     s_wake_us = esp_timer_get_time();
