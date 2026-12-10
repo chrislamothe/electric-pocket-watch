@@ -304,6 +304,7 @@ static void frame(const char *title, int list_h)
     s_list = NULL;
     s_wifi_info = NULL;
     s_wifi_sub = NULL;
+    s_time_info = NULL;                 /* else refresh_cb writes into a deleted label (0.16.5 crash) */
 
     lv_obj_t *t = label(s_panel, title, &lv_font_montserrat_28, COL_BRASS);
     lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
