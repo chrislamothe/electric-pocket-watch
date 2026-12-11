@@ -42,10 +42,12 @@ static const char *TAG = "clock";
 #define RTC_WRITE_DELAY_US  (3LL * SEC_US)          /* manual changes: write once they settle */
 #define HIST_N              32
 
-/* 1.75C lab default (docs/TIMEKEEPING.md, runs 1-5 without the temperature-sensor driver:
- * -7445..-7570 ppm). Spread 60 ppm. A candidate until references on this firmware agree. */
-#define CAL_DEFAULT_PPB     (-7480000)
-#define CAL_DEFAULT_SD_PPB  60000
+/* Sleep-clock default per board (board.h BOARD_SLEEP_CAL_PPB): 1.75C lab runs 1-5 -7445..-7570 ppm
+ * (spread 60 ppm); 1.75 about -5300 ppm, 2.06 about -6700 ppm. A candidate until references on this
+ * firmware agree. On the RTC boards it only bridges the time between screen wakes (each wake
+ * re-reads the RTC); with the 1.75C value a 1.75 gained ~8 s an hour in between (0.16.7 logs). */
+#define CAL_DEFAULT_PPB     BOARD_SLEEP_CAL_PPB
+#define CAL_DEFAULT_SD_PPB  BOARD_SLEEP_CAL_SD_PPB
 
 /* ---------------------------------------------------------------- published state (s_mux) */
 
@@ -284,7 +286,7 @@ static void store_init(void)
     cm_cal_t c;
     size_t len = sizeof(c);
     if (s_nvs && nvs_get_blob(s_nvs, "cal", &c, &len) == ESP_OK && len == sizeof(c) && cm_cal_valid(&c) &&
-        c.fingerprint == s_fp) {
+        c.fingerprint == s_fp && c.source != CM_CAL_SRC_DEFAULT) {   /* a stored default: today's default */
         cal_set(&c, false);
     } else {
         c = cal_default();
@@ -751,6 +753,11 @@ static void auto_sync_task(void *arg)
 {
     (void)arg;
     evlog_add("sync", "auto", 0, 0);
+    /* RTC boards: re-anchor on the RTC first (as a screen wake does). Between wakes the clock runs on
+     * the sleep-clock bridge; a reference taken against the bridge logged its drift as clock error
+     * (0.16.7: "+15.9 s after 2.0 h") and stepped the time. REQ_WAKE runs before the REQ_NET the sync
+     * queues: same service queue. */
+    clock_display_wake();
     net_result_t r = net_sync_time_ex(false);          /* saved network only */
     ESP_LOGI(TAG, "%s sync: %s", s_rtc ? "weekly" : "daily", net_result_text(r));
     if (r != NET_OK && r != NET_OK_OPEN) {

@@ -426,6 +426,10 @@ static bool wait_for_wake(void)
         if (time_us < wake_us) {
             wake_us = time_us < 1000 ? 1000 : time_us;
         }
+        uint64_t lab_us = sleeplab_us_until_due();              /* LAB: deep block's settle minute */
+        if (lab_us < wake_us) {
+            wake_us = lab_us < 1000 ? 1000 : lab_us;
+        }
         if (s_ignore_boot && wake_us > 1000000) {
             wake_us = 1000000;                                  /* look for the stuck button's release */
         }
@@ -462,7 +466,9 @@ static void run_screen_off(void)
     }
     while (!s_screen_on) {
         bool w = wait_for_wake();
-        clock_background();                          /* daily sync, if on: only with the screen off */
+        if (!sleeplab_active()) {
+            clock_background();                      /* daily sync, if on: only with the screen off */
+        }                                            /* LAB: no Wi-Fi in the middle of a test block */
         raillab_tick();                              /* rail test (2.06): block bookkeeping */
         sleeplab_tick();                             /* LAB sleep test: block bookkeeping; may deep sleep */
         bool plugged = vbus_poll();

@@ -393,3 +393,13 @@ better. History of the last 32 references (NVS) is printed as CLOCKHIST lines wi
 
 Still open: offline record loading over USB (not built; auto-calibration covers it), measured
 battery cost of the 30 s cap (estimated < 0.1 mAh/day), on-watch acceptance per board (Phase 4).
+
+## 0.16.8: RTC boards between screen wakes
+
+0.16.7 logs (1.75B) showed the time bridge between screen wakes running on the 1.75C's sleep-clock
+default (-7480 ppm) while the 1.75's sleep clock is about -5300 ppm: about +8 s an hour until the next
+wake re-read the RTC. The face was always right (every wake re-anchors before the first frame), but
+an automatic sync with the screen off compared the network against the bridge and logged its drift
+as clock error ("+15.9 s after 2.0 h"). 0.16.8: per-board defaults (board.h BOARD_SLEEP_CAL_PPB:
+1.75C -7480, 1.75 -5300, 2.06 -6700 ppm), a stored default is replaced by today's default, and the
+automatic sync re-anchors on the RTC before it starts.

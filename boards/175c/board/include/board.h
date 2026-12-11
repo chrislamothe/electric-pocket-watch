@@ -9,6 +9,8 @@
  * QMI8658). Verified on hardware since v0.0.8.
  */
 #define BOARD_ID              "175c"
+#define BOARD_SLEEP_CAL_PPB    (-7480000)   /* sleep-clock error default (clock.c) */
+#define BOARD_SLEEP_CAL_SD_PPB 60000
 #define BOARD_NAME            "ESP32-S3-Touch-AMOLED-1.75C"
 #define BOARD_SHORT           "1.75C"
 

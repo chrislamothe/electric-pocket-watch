@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 #include "driver/i2c_master.h"
 
 /*
@@ -12,14 +13,16 @@
  * logic, touch, RTC, SD slot).
  *
  * Started from Settings > System > Start sleep test. Rotates ~1 h blocks, a baseline block between
- * each test block; each variant runs twice:
- *   base   normal light sleep
- *   deep   ESP32 deep sleep for the whole block (panel in deep standby, touch asleep, output pins
- *          held); a timer ends it, BOOT ends it early (the watch restarts, about 3 s)
- *   pins   light sleep with every floating pad pulled down instead of isolated
- *   touch  light sleep with the touch controller held in reset
- *   lcd    light sleep with the display controller held in reset after deep standby
- * The variant applies only while the screen is off; a screen wake undoes it.
+ * each test block; each variant runs three times (0.16.8, display-focused):
+ *   base      normal light sleep (panel: DISPOFF, SLPIN, deep standby from its displayed state)
+ *   lcd-hold  light sleep with the display controller held in reset after deep standby
+ *   fresh     at every screen-off the panel is reset, initialised and put into deep standby
+ *             without being shown
+ *   deep      ESP32 deep sleep for the whole block (panel in deep standby, touch asleep, output
+ *             pins held); a timer ends it, BOOT ends it early (the watch restarts, about 3 s); its
+ *             end reading is taken after one minute of light sleep
+ * The variant applies only while the screen is off; a screen wake undoes it. Automatic time sync
+ * waits while the test runs; block lengths are timed on the monotonic clock.
  *
  * Each block keeps its start/end time (UTC), battery voltage and gauge, screen-on seconds, share
  * asleep and whether USB power was seen. SLEEPLAB lines in the USB log, kept in NVS. The battery
@@ -36,5 +39,6 @@ void sleeplab_stop(void);
 void sleeplab_screen_off(void);  /* after the panel is in standby; may not return (deep block) */
 void sleeplab_screen_on(void);   /* before the panel is woken */
 void sleeplab_tick(void);        /* screen-off housekeeping wake; may not return (deep block) */
+uint64_t sleeplab_us_until_due(void);  /* next wake the test needs (deep block's settle minute) */
 void sleeplab_dump(void);
 const char *sleeplab_status(void);

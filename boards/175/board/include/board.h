@@ -18,6 +18,8 @@
  * - PCF85063 RTC at 0x51, kept running from the AXP2101 RTC supply.
  */
 #define BOARD_ID              "175"
+#define BOARD_SLEEP_CAL_PPB    (-5300000)   /* sleep-clock error default (clock.c) */
+#define BOARD_SLEEP_CAL_SD_PPB 300000
 #define BOARD_NAME            "ESP32-S3-Touch-AMOLED-1.75 / 1.75-B"
 #define BOARD_SHORT           "1.75"
 
