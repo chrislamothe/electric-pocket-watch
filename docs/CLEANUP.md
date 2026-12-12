@@ -17,9 +17,7 @@ this list whenever something temporary goes in.
 | Raw AXP register access | `axp_reg_get/set()` in `main/axp.c/.h` | 0.16.3 | With the rail test (keep only if the permanent fix needs it) |
 | Panel wake-failure accessor | `lowpower_wake_failures()` | 0.16.3 | With the rail test |
 | `raillab` NVS namespace on 2.06 units | NVS | 0.16.3 | Erase once on boot in the cleanup build |
-| Clock lab firmware | `main/clocklab.c/.h`, `CONFIG_WATCH_CLOCK_LAB`, `sdkconfig.lab*`, `WATCH_NAME` switch in `version.h` | 0.15.x | Timekeeping confirmed on all boards; move to a separate branch/workflow |
-| Lab CI jobs (6 builds per run) and the Clock lab card | `.github/workflows/build.yml` `lab` matrix, `site/index.html` | 0.15.x | With the clock lab |
-| `clocklab` NVS namespace on units that ran a lab | NVS | 0.15.x | Erase once on boot |
+| `clocklab` NVS namespace on units that ran a lab | NVS | 0.15.x | Erase once on boot (the lab firmware itself was removed in 0.16.9) |
 | Stale 0.15 sleep-learning key `slp_ppm10` | NVS `watch` namespace | 0.15.0 | Erase once on boot |
 
 ## Shrink or put behind a "Diagnostics" setting (off by default)

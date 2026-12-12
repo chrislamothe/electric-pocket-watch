@@ -23,6 +23,7 @@ static const char *TAG = "sleeplab";
 #define DEEP_S      (60 * 60)               /* the deep-sleep block's timer */
 #define SETTLE_US   (60 * 1000000LL)        /* after the deep block: 1 min of light sleep, then read */
 #define MAX_REC     24
+#define LOW_MV      3680                    /* at rest: about 20% on the 2.06; the test pauses below this */
 
 /* 0.16.8: the display-focused set. 0.16.7's "pins" variant (floating pads pulled down) left the
  * display controller drawing 50-80 mA until a panel reset (2.06), and "touch" showed nothing. */
@@ -55,7 +56,7 @@ typedef struct {                         /* the block in progress: survives the 
 } cur_t;
 
 static nvs_handle_t s_nvs;
-static bool s_active, s_pending, s_applied, s_quiet, s_deep_end;
+static bool s_active, s_pending, s_applied, s_quiet, s_deep_end, s_paused;
 static int64_t s_settle_at;
 static uint8_t s_flags;
 static int s_block;
@@ -152,6 +153,7 @@ static void save(void)
         return;
     }
     nvs_set_u8(s_nvs, "on", s_active);
+    nvs_set_u8(s_nvs, "pause", s_paused);
     nvs_set_i32(s_nvs, "blk", s_block);
     nvs_set_i32(s_nvs, "n", s_nrec);
     nvs_set_blob(s_nvs, "rec", s_rec, sizeof(s_rec));
@@ -161,7 +163,10 @@ static void save(void)
 
 static void set_status(void)
 {
-    if (s_active) {
+    if (s_active && s_paused) {
+        snprintf(s_status, sizeof(s_status), "Sleep test paused at %d of %d: charge full, unplug", s_block + 1,
+                 NBLOCKS);
+    } else if (s_active) {
         snprintf(s_status, sizeof(s_status), "Sleep test: block %d of %d (%s)%s", s_block + 1, NBLOCKS,
                  VNAME[cur_variant()], s_pending ? ", starting" : "");
     } else {
@@ -233,6 +238,19 @@ static void enter_deep(void)
 /* The screen is off: start the pending block (and its variant). Does not return for a deep block. */
 static void begin_block(void)
 {
+    if (s_paused) {
+        return;
+    }
+    int rest = axp_rest_mv();
+    if (!axp_vbus_good() && rest > 0 && rest < LOW_MV) {
+        /* Battery low: stop between blocks, keep everything, carry on after a charge. */
+        s_paused = true;
+        save();
+        set_status();
+        evlog_add("sl_paus", "", s_block, rest);
+        ESP_LOGW(TAG, "battery %d mV at rest: paused before block %d", rest, s_block);
+        return;
+    }
     if (cur_variant() == V_DEEP && axp_vbus_good()) {
         snprintf(s_status, sizeof(s_status), "Sleep test: block %d of %d (deep) waits for USB unplug",
                  s_block + 1, NBLOCKS);
@@ -292,6 +310,27 @@ uint64_t sleeplab_us_until_due(void)
     return d > 0 ? (uint64_t)d : 0;
 }
 
+/* Paused for a low battery: resume once it has been charged to full and unplugged, starting with
+ * the baseline block before the next test block so that block still has a baseline on each side. */
+static bool resume_if_charged(void)
+{
+    if (!s_paused) {
+        return true;
+    }
+    if (axp_vbus_good() || axp_gauge_percent() < 95) {
+        return false;
+    }
+    s_paused = false;
+    if (cur_variant() != V_BASE && s_block > 0) {
+        s_block--;
+    }
+    s_pending = true;
+    save();
+    set_status();
+    evlog_add("sl_res", "", s_block, axp_rest_mv());
+    return true;
+}
+
 /* ---------------------------------------------------------------- public */
 
 void sleeplab_early(i2c_master_bus_handle_t bus)
@@ -322,10 +361,11 @@ void sleeplab_init(void)
         set_status();
         return;
     }
-    uint8_t on = 0;
+    uint8_t on = 0, paused = 0;
     int32_t blk = 0, n = 0;
     size_t len = sizeof(s_rec), clen = sizeof(s_cur);
     nvs_get_u8(s_nvs, "on", &on);
+    nvs_get_u8(s_nvs, "pause", &paused);
     nvs_get_i32(s_nvs, "blk", &blk);
     if (nvs_get_i32(s_nvs, "n", &n) == ESP_OK && n >= 0 && n <= MAX_REC &&
         nvs_get_blob(s_nvs, "rec", s_rec, &len) == ESP_OK) {
@@ -336,6 +376,7 @@ void sleeplab_init(void)
     }
     if (on && blk >= 0 && blk < NBLOCKS) {
         s_active = true;
+        s_paused = paused;
         s_block = (int)blk;
         bool from_deep = cur_variant() == V_DEEP && s_cur.t0 &&
                          (s_cause == ESP_SLEEP_WAKEUP_TIMER || s_cause == ESP_SLEEP_WAKEUP_EXT0);
@@ -363,6 +404,7 @@ bool sleeplab_start(void)
     s_nrec = 0;
     s_block = 0;
     s_active = true;
+    s_paused = false;
     s_pending = true;                                         /* first block starts at screen off */
     save();
     set_status();
@@ -383,7 +425,7 @@ void sleeplab_stop(void)
 
 void sleeplab_screen_off(void)
 {
-    if (!s_active || s_deep_end) {
+    if (!s_active || s_deep_end || !resume_if_charged()) {
         return;                                               /* deep block: the tick ends it */
     }
     if (s_pending) {
@@ -409,6 +451,9 @@ void sleeplab_tick(void)
     }
     if (axp_vbus_good()) {
         s_cur.usb = 1;
+    }
+    if (!resume_if_charged()) {
+        return;
     }
     if (s_deep_end) {
         if (esp_timer_get_time() < s_settle_at) {

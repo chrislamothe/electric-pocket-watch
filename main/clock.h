@@ -94,7 +94,7 @@ void clock_cal_reset(void);
  * the service and returns once it is applied (and the RTC written, on RTC boards). */
 void clock_sntp_arm(void);
 bool clock_sntp_wait_apply(int timeout_ms);
-/* Measurement only (clock lab): the SNTP time and the esp_timer instant it was received. */
+/* The SNTP time and the esp_timer instant it was received (clock_sntp_wait_apply uses it). */
 bool clock_sntp_wait_sample(int timeout_ms, int64_t *utc_us, int64_t *mono_us);
 
 void clock_summary(char *buf, size_t len);

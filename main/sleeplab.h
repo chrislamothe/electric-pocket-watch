@@ -22,7 +22,9 @@
  *             pins held); a timer ends it, BOOT ends it early (the watch restarts, about 3 s); its
  *             end reading is taken after one minute of light sleep
  * The variant applies only while the screen is off; a screen wake undoes it. Automatic time sync
- * waits while the test runs; block lengths are timed on the monotonic clock.
+ * waits while the test runs; block lengths are timed on the monotonic clock. Below 3.68 V at rest
+ * the test pauses between blocks (results kept) and resumes after a charge to 95%+ and unplugging,
+ * from the baseline block before the next test block.
  *
  * Each block keeps its start/end time (UTC), battery voltage and gauge, screen-on seconds, share
  * asleep and whether USB power was seen. SLEEPLAB lines in the USB log, kept in NVS. The battery

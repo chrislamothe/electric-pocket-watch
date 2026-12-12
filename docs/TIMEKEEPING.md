@@ -202,7 +202,7 @@ read results, because USB cannot enumerate while the chip light-sleeps).
   `sntp_sync_time()`; RTC read before each screen wake is drawn, refined on rollover afterwards and at
   least hourly; RTC written only from network time; sleep-error learning (online EMA) and correction;
   daily automatic Wi-Fi sync (weekly on RTC boards); faces show "Time not set" when UNSET.
-- `main/clocklab.c`: measurement firmware (section 4).
+- `main/clocklab.c`: measurement firmware (section 4); removed in 0.16.9, in git history (v0.15.1-0.16.8).
 
 ## 6. Gap analysis: v0.15.0 against the owner's spec
 
