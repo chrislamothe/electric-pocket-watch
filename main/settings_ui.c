@@ -452,7 +452,7 @@ static void on_sleeplab(lv_event_t *e)
         sleeplab_stop();
         snprintf(s_note, sizeof(s_note), "Sleep test stopped");
     } else if (sleeplab_start()) {
-        snprintf(s_note, sizeof(s_note), "Sleep test started: about 20 h, unplugged");
+        snprintf(s_note, sizeof(s_note), "Sleep test started: about %d h, unplugged", sleeplab_hours());
     } else {
         snprintf(s_note, sizeof(s_note), "%s", sleeplab_status());
     }

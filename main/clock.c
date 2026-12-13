@@ -734,13 +734,13 @@ esp_err_t clock_light_sleep(void)
     return r;
 }
 
-uint64_t clock_us_until_due(void)
+uint64_t clock_us_until_due(bool with_sync)
 {
     int64_t now = mono(), lim = INT64_MAX;
     if (!s_rtc) {
         lim = SLEEP_CAP_US;
     }
-    if (s_auto_on && !s_auto_running) {
+    if (with_sync && s_auto_on && !s_auto_running) {
         int64_t d = s_next_auto - now;
         if (d < lim) {
             lim = d;

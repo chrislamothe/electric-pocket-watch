@@ -422,7 +422,10 @@ static bool wait_for_wake(void)
             esp_sleep_enable_gpio_wakeup();
         }
         uint64_t wake_us = battlog_us_until_due();              /* battery log sample */
-        uint64_t time_us = clock_us_until_due();                /* 1.75C sleep cap, daily sync */
+        /* 1.75C sleep cap; the scheduled sync only when clock_background() may start it. 0.16.9:
+         * the sleep test held the sync back but not its deadline, so from 2 h after a quiet boot
+         * every sleep was capped at 1 ms (asleep 3.6%, ~40 mA) and the 2.06 ran flat. */
+        uint64_t time_us = clock_us_until_due(!sleeplab_active());
         if (time_us < wake_us) {
             wake_us = time_us < 1000 ? 1000 : time_us;
         }

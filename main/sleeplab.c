@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_sleep.h"
 #include "esp_timer.h"
@@ -15,26 +16,36 @@
 #include "axp.h"
 #include "board.h"
 #include "evlog.h"
+#include "i2c_dev.h"
 #include "lowpower.h"
 
 static const char *TAG = "sleeplab";
 
+#ifdef BOARD_SLEEPLAB_BARE
 #define BLOCK_US    (55 * 60 * 1000000LL)   /* light blocks end at the first 15-min wake after this */
-#define DEEP_S      (60 * 60)               /* the deep-sleep block's timer */
+#define DEEP_S      (60 * 60)               /* the deep-sleep blocks' timer */
+#else                                       /* 1.75 / 1.75-B: 1 h moves 1-2 mV, too little to compare */
+#define BLOCK_US    (175 * 60 * 1000000LL)
+#define DEEP_S      (3 * 60 * 60)
+#endif
 #define SETTLE_US   (60 * 1000000LL)        /* after the deep block: 1 min of light sleep, then read */
 #define MAX_REC     24
 #define LOW_MV      3680                    /* at rest: about 20% on the 2.06; the test pauses below this */
 
-/* 0.16.8: the display-focused set. 0.16.7's "pins" variant (floating pads pulled down) left the
- * display controller drawing 50-80 mA until a panel reset (2.06), and "touch" showed nothing. */
-typedef enum { V_BASE, V_DEEP, V_LCD, V_FRESH } variant_t;
-static const char *const VNAME[] = {"base", "deep", "lcd-hold", "fresh"};
+/* 0.16.10: the rail set. 0.16.9 (2.06): lcd-hold, fresh and even ESP32 deep sleep all drained like
+ * base, so the excess is outside the ESP32 and the panel's sleep state. */
+typedef enum { V_BASE, V_DEEP, V_DCDC, V_BARE } variant_t;
+static const char *const VNAME[] = {"base", "deep", "dcdc-off", "bare"};
 
 static const uint8_t SEQ[] = {
-    V_BASE, V_LCD, V_BASE, V_FRESH, V_BASE, V_DEEP, V_BASE, V_FRESH, V_BASE, V_DEEP,
-    V_BASE, V_LCD, V_BASE, V_DEEP, V_BASE, V_LCD, V_BASE, V_FRESH, V_BASE,
+#ifdef BOARD_SLEEPLAB_BARE
+    V_BASE, V_DCDC, V_BASE, V_BARE, V_BASE, V_DEEP, V_BASE, V_DCDC, V_BASE, V_BARE, V_BASE,
+#else
+    V_BASE, V_DCDC, V_BASE, V_DEEP, V_BASE, V_DCDC, V_BASE, V_DEEP, V_BASE,
+#endif
 };
 #define NBLOCKS ((int)sizeof(SEQ))
+#define SEQ_VER 2                           /* stored with the results: another set's are dropped */
 
 #define F_BOOT      0x01                    /* deep block ended early by BOOT */
 
@@ -67,8 +78,9 @@ static int s_nrec;
 static char s_status[64];
 static esp_sleep_wakeup_cause_t s_cause;
 
-/* Output pins whose level must survive deep sleep: panel and touch reset released (high), motor
- * and speaker amplifier off (low). */
+/* Output pins whose level must survive deep sleep: panel and touch reset released (high; low in
+ * the bare block, whose rails are off, so they can't back-power the chips), motor and speaker
+ * amplifier off (low). */
 static const int HOLD_PINS[] = {BSP_LCD_RST, BOARD_PIN_TOUCH_RST, BOARD_PIN_MOTOR, BOARD_PIN_SPEAKER_PA};
 #define NHOLD ((int)(sizeof(HOLD_PINS) / sizeof(HOLD_PINS[0])))
 
@@ -97,20 +109,54 @@ static variant_t cur_variant(void)
     return (variant_t)SEQ[s_block];
 }
 
+static bool is_deep(variant_t v)
+{
+    return v == V_DEEP || v == V_BARE;
+}
+
+/* ---------------------------------------------------------------- PMIC rails */
+
+/* AXP2101 (XPowersLib / datasheet): 0x80 bits 0-3 = DCDC1-4 on, 0x90 = ALDO1-4, BLDO1-2, CPUSLDO,
+ * DLDO1 on, 0x91 bit 0 = DLDO2 on. DCDC2-4 are set to 0.68 / 0.9 / 1.2 V on these boards: nothing
+ * on them runs at the 3.3 V of the I2C pull-ups. DCDC1 (3.3 V) is never switched. */
+#define R_DCDC      0x80
+#define R_LDO0      0x90
+#define R_LDO1      0x91
+#define DCDC_2_4    0x0E
+#define RAILS_MAGIC 0x5AB1E0FFu
+
+static bool s_dcdc_off;
+static uint8_t s_dcdc_saved;
+/* The bare block's saved enables: kept through deep sleep and software resets (not power-on, which
+ * resets the PMIC too). */
+static RTC_NOINIT_ATTR uint32_t s_rails_magic;
+static RTC_NOINIT_ATTR uint8_t s_rails[3];
+
+static void dcdc_off(void)
+{
+    uint8_t v;
+    if (s_dcdc_off || !axp_reg_get(R_DCDC, &v)) {
+        return;
+    }
+    s_dcdc_saved = v;
+    s_dcdc_off = axp_reg_set(R_DCDC, (uint8_t)(v & ~DCDC_2_4));
+}
+
+static void dcdc_restore(void)
+{
+    if (s_dcdc_off) {
+        axp_reg_set(R_DCDC, s_dcdc_saved);
+        s_dcdc_off = false;
+    }
+}
+
 /* ---------------------------------------------------------------- variants */
 
 /* Screen just went off (panel in deep standby from its displayed state, touch asleep). */
 static void apply(void)
 {
-    switch (cur_variant()) {
-    case V_LCD:
-        gpio_set_level(BSP_LCD_RST, 0);                       /* held in reset; driven in sleep (lowpower.c) */
-        break;
-    case V_FRESH:
-        lowpower_panel_restandby();                           /* reset, init, deep standby: never shown */
-        break;
-    default:
-        break;
+    if (cur_variant() == V_DCDC) {
+        dcdc_off();
     }
     s_applied = true;
 }
@@ -121,13 +167,7 @@ static void undo_screen_off(void)
     if (!s_applied) {
         return;
     }
-    switch (cur_variant()) {
-    case V_LCD:
-        lowpower_panel_restandby();                           /* release reset, back to deep standby */
-        break;
-    default:
-        break;
-    }
+    dcdc_restore();
     s_applied = false;
 }
 
@@ -221,8 +261,29 @@ static void next_block(void)
 
 static void enter_deep(void)
 {
-    ESP_LOGW(TAG, "deep sleep for %d min (BOOT wakes the watch)", DEEP_S / 60);
-    evlog_add("sl_deep", "", s_block, s_cur.mv0);
+    bool bare = cur_variant() == V_BARE;
+    ESP_LOGW(TAG, "%s sleep for %d min (BOOT wakes the watch)", bare ? "bare deep" : "deep", DEEP_S / 60);
+    evlog_add("sl_deep", VNAME[cur_variant()], s_block, s_cur.mv0);
+    if (bare) {
+        uint8_t r0, r1, r2;
+        if (axp_reg_get(R_DCDC, &r0) && axp_reg_get(R_LDO0, &r1) && axp_reg_get(R_LDO1, &r2)) {
+            gpio_set_level(BSP_LCD_RST, 0);
+            if (BOARD_PIN_TOUCH_RST >= 0) {
+                gpio_set_level((gpio_num_t)BOARD_PIN_TOUCH_RST, 0);
+            }
+            s_rails[0] = r0;
+            s_rails[1] = r1;
+            s_rails[2] = r2;
+            s_rails_magic = RAILS_MAGIC;                      /* before anything is switched off */
+            axp_reg_set(R_DCDC, (uint8_t)(r0 & ~DCDC_2_4));
+            axp_reg_set(R_LDO0, 0x00);
+            axp_reg_set(R_LDO1, (uint8_t)(r2 & ~0x01));
+            ESP_LOGW(TAG, "rails off: 80=%02X->%02X 90=%02X->00 91=%02X->%02X", r0, r0 & ~DCDC_2_4, r1, r2,
+                     r2 & ~0x01);
+        } else {
+            ESP_LOGE(TAG, "PMIC unreadable: bare block runs as plain deep sleep");
+        }
+    }
     for (int i = 0; i < NHOLD; i++) {
         if (HOLD_PINS[i] >= 0) {
             gpio_hold_en((gpio_num_t)HOLD_PINS[i]);
@@ -251,9 +312,9 @@ static void begin_block(void)
         ESP_LOGW(TAG, "battery %d mV at rest: paused before block %d", rest, s_block);
         return;
     }
-    if (cur_variant() == V_DEEP && axp_vbus_good()) {
-        snprintf(s_status, sizeof(s_status), "Sleep test: block %d of %d (deep) waits for USB unplug",
-                 s_block + 1, NBLOCKS);
+    if (is_deep(cur_variant()) && axp_vbus_good()) {
+        snprintf(s_status, sizeof(s_status), "Sleep test: block %d of %d (%s) waits for USB unplug",
+                 s_block + 1, NBLOCKS, VNAME[cur_variant()]);
         return;                                               /* stays pending */
     }
     s_pending = false;
@@ -267,7 +328,7 @@ static void begin_block(void)
     set_status();
     evlog_add("sl_blk", VNAME[cur_variant()], s_block, s_cur.mv0);
     ESP_LOGI(TAG, "%s, battery %d mV, gauge %d%%", s_status, s_cur.mv0, s_cur.g0);
-    if (cur_variant() == V_DEEP) {
+    if (is_deep(cur_variant())) {
         enter_deep();
     }
     apply();
@@ -335,7 +396,20 @@ static bool resume_if_charged(void)
 
 void sleeplab_early(i2c_master_bus_handle_t bus)
 {
-    (void)bus;
+    if (s_rails_magic == RAILS_MAGIC) {
+        /* Back from the bare block (or reset during it): every rail on again before any driver
+         * talks to the display, touch or sensors. */
+        i2c_master_dev_handle_t axp = i2c_dev_add(bus, 0x34);
+        if (axp) {
+            i2c_reg_write(axp, R_DCDC, s_rails[0]);
+            i2c_reg_write(axp, R_LDO0, s_rails[1]);
+            i2c_reg_write(axp, R_LDO1, s_rails[2]);
+            i2c_master_bus_rm_device(axp);
+            vTaskDelay(pdMS_TO_TICKS(20));                    /* rails up before the panel reset */
+            ESP_LOGW(TAG, "rails restored: 80=%02X 90=%02X 91=%02X", s_rails[0], s_rails[1], s_rails[2]);
+        }
+        s_rails_magic = 0;
+    }
     s_cause = esp_sleep_get_wakeup_cause();
     if (s_cause != ESP_SLEEP_WAKEUP_TIMER && s_cause != ESP_SLEEP_WAKEUP_EXT0) {
         return;
@@ -361,7 +435,14 @@ void sleeplab_init(void)
         set_status();
         return;
     }
-    uint8_t on = 0, paused = 0;
+    uint8_t on = 0, paused = 0, ver = 0;
+    nvs_get_u8(s_nvs, "ver", &ver);
+    if (ver != SEQ_VER) {
+        /* Results of an earlier set (other variants under the same numbers): not comparable. */
+        nvs_erase_all(s_nvs);
+        nvs_set_u8(s_nvs, "ver", SEQ_VER);
+        nvs_commit(s_nvs);
+    }
     int32_t blk = 0, n = 0;
     size_t len = sizeof(s_rec), clen = sizeof(s_cur);
     nvs_get_u8(s_nvs, "on", &on);
@@ -378,7 +459,7 @@ void sleeplab_init(void)
         s_active = true;
         s_paused = paused;
         s_block = (int)blk;
-        bool from_deep = cur_variant() == V_DEEP && s_cur.t0 &&
+        bool from_deep = is_deep(cur_variant()) && s_cur.t0 &&
                          (s_cause == ESP_SLEEP_WAKEUP_TIMER || s_cause == ESP_SLEEP_WAKEUP_EXT0);
         if (from_deep) {
             s_quiet = s_cause == ESP_SLEEP_WAKEUP_TIMER;       /* BOOT: the wearer wants the screen */
@@ -440,7 +521,7 @@ void sleeplab_screen_on(void)
     if (!s_active || s_pending || !s_applied) {
         return;
     }
-    /* lcd-hold and fresh: the screen-on path resets and initialises the panel itself. */
+    dcdc_restore();                                           /* rails back before the panel wakes */
     s_applied = false;
 }
 
@@ -480,6 +561,15 @@ void sleeplab_tick(void)
     }
 }
 
+int sleeplab_hours(void)
+{
+    int64_t us = 0;
+    for (int i = 0; i < NBLOCKS; i++) {
+        us += is_deep((variant_t)SEQ[i]) ? (int64_t)DEEP_S * 1000000 : BLOCK_US + 5 * 60 * 1000000LL;
+    }
+    return (int)((us + 1800000000LL) / 3600000000LL);
+}
+
 void sleeplab_dump(void)
 {
     if (!sleeplab_supported()) {
@@ -491,7 +581,7 @@ void sleeplab_dump(void)
         const rec_t *r = &s_rec[i];
         double per_h = r->minutes ? (r->mv0 - r->mv1) * 60.0 / r->minutes : 0;
         printf("SLEEPLAB,%u,%s,%lu,%lu,%u,%d,%d,%.1f,%d,%d,%u,%.1f,%u,%u\n", r->block,
-               r->variant <= V_FRESH ? VNAME[r->variant] : "?", (unsigned long)r->t0, (unsigned long)r->t1, r->minutes,
+               r->variant <= V_BARE ? VNAME[r->variant] : "?", (unsigned long)r->t0, (unsigned long)r->t1, r->minutes,
                r->mv0, r->mv1, per_h, r->g0, r->g1, r->screen_on_s, r->asleep_pm / 10.0, r->usb, r->flags);
     }
     printf("SLEEPLAB,end\n");

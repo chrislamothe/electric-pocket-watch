@@ -25,6 +25,7 @@
 #define BOARD_TOUCH_BOOT_MS   300   /* after the reset pulse, before it takes commands */
 #define BOARD_PIN_SPEAKER_PA  BSP_POWER_AMP_IO      /* GPIO46 */
 #define BOARD_PIN_MOTOR       18    /* MMBT3904 base: high = vibrate; kept low (main/parked.c) */
+#define BOARD_SLEEPLAB_BARE   1     /* LAB: every switchable rail can go off (rail test, 0.16.3) */
 
 void board_init(i2c_master_bus_handle_t bus);
 bool board_pwr_down(void);

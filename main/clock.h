@@ -75,8 +75,10 @@ void clock_display_wake(void);
 /* Light sleep with the wake sources already configured. ESP_ERR_INVALID_STATE (not slept) while a
  * clock transaction runs; otherwise the result of esp_light_sleep_start(). */
 esp_err_t clock_light_sleep(void);
-/* Longest light sleep the clock allows from now (sleep cap, scheduled sync). */
-uint64_t clock_us_until_due(void);
+/* Longest light sleep the clock allows from now: the sleep cap, and the scheduled sync when
+ * with_sync (false while clock_background() is held back, or the overdue sync would cap every
+ * sleep at zero). */
+uint64_t clock_us_until_due(bool with_sync);
 /* Screen-off housekeeping after a wake: starts the daily sync when it is on and due. */
 void clock_background(void);
 

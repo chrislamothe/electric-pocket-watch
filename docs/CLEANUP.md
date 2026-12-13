@@ -9,7 +9,7 @@ this list whenever something temporary goes in.
 | Item | Where | Added | Remove when |
 |---|---|---|---|
 | Rail test (block rotation, Settings item, `RAILLAB` lines) | `main/raillab.c/.h`, `controller.c` hooks, `settings_ui.c` `on_raillab`, `battlog.c` `raillab_dump()`, `main.c` `raillab_init()` | 0.16.3 | The 2.06 drain cause is found and a permanent "output off during sleep" replaces it |
-| Sleep test (block rotation, deep-sleep block, quiet boot, Settings item, `SLEEPLAB` lines) | `main/sleeplab.c/.h`; hooks in `main.c` (`sleeplab_early`, `sleeplab_init`, boot-sync skip), `controller.c` (screen on/off, tick, quiet boot), `settings_ui.c` `on_sleeplab`, `battlog.c` `sleeplab_dump()` | 0.16.7 | The 1.75 / 2.06 sleep drain is found and the fix is permanent |
+| Sleep test (block rotation, deep and bare blocks, PMIC rail switching and restore, quiet boot, Settings item, `SLEEPLAB` lines) | `main/sleeplab.c/.h`; hooks in `main.c` (`sleeplab_early`, `sleeplab_init`, boot-sync skip), `controller.c` (screen on/off, tick, quiet boot, `clock_us_until_due(!sleeplab_active())`), `settings_ui.c` `on_sleeplab`, `battlog.c` `sleeplab_dump()`, `BOARD_SLEEPLAB_BARE` in the 2.06 `board.h` | 0.16.7 | The 1.75 / 2.06 sleep drain is found and the fix is permanent |
 | Panel re-standby helper | `lowpower_panel_restandby()` in `main/lowpower.c` | 0.16.7 | With the sleep test |
 | `sleeplab` NVS namespace on 1.75 / 2.06 units | NVS | 0.16.7 | Erase once on boot in the cleanup build |
 | Rail test Settings item | removed in 0.16.7 (results still dumped) | 0.16.7 | Remove the rest with the rail test |

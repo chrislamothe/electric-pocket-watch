@@ -3,4 +3,4 @@
 #include "sdkconfig.h"
 
 #define WATCH_NAME    "Electric Pocket Watch"
-#define WATCH_VERSION "0.16.9"
+#define WATCH_VERSION "0.16.10"
