@@ -26,6 +26,7 @@ bool axp_vbus_good(void);
 
 /* PWR long press = PMIC power-off after 6 s (0x22 bit1 on, bit0 off; 0x27 bits[3:2]). */
 void axp_configure_power_key(void);
+void axp_configure_charger(void);            /* charge termination at 25 mA (see axp.c) */
 
 int axp_battery_mv(void);            /* battery voltage in mV, -1 if no battery / read failed */
 int axp_gauge_percent(void);         /* PMIC fuel-gauge %, -1 if unavailable */

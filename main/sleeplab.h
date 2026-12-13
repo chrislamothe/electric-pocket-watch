@@ -22,7 +22,7 @@
  *             pins held); a timer ends it, BOOT ends it early (the watch restarts, about 3 s); its
  *             end reading is taken after one minute of light sleep
  *   bare      (2.06 only) deep sleep with every switchable rail off: DCDC2-4 and all nine LDOs,
- *             only DCDC1 (3.3 V) left; panel and touch reset held low. The rails come back first
+ *             only DCDC1 (3.3 V) left; panel reset held low, touch as in deep. The rails come back first
  *             thing at the restart (sleeplab_early). What is left is DCDC1's own load.
  * 0.16.9 (2.06): lcd-hold (panel held in reset) and fresh (panel re-initialised into standby at
  * every screen-off) drained like base, and so did ESP32 deep sleep.

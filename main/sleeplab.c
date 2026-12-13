@@ -78,9 +78,9 @@ static int s_nrec;
 static char s_status[64];
 static esp_sleep_wakeup_cause_t s_cause;
 
-/* Output pins whose level must survive deep sleep: panel and touch reset released (high; low in
- * the bare block, whose rails are off, so they can't back-power the chips), motor and speaker
- * amplifier off (low). */
+/* Output pins whose level must survive deep sleep: panel and touch reset released (high; the panel
+ * reset low in the bare block, so it can't back-power the panel through its reset pin; touch as in
+ * the plain deep block, asleep), motor and speaker amplifier off (low). */
 static const int HOLD_PINS[] = {BSP_LCD_RST, BOARD_PIN_TOUCH_RST, BOARD_PIN_MOTOR, BOARD_PIN_SPEAKER_PA};
 #define NHOLD ((int)(sizeof(HOLD_PINS) / sizeof(HOLD_PINS[0])))
 
@@ -267,10 +267,7 @@ static void enter_deep(void)
     if (bare) {
         uint8_t r0, r1, r2;
         if (axp_reg_get(R_DCDC, &r0) && axp_reg_get(R_LDO0, &r1) && axp_reg_get(R_LDO1, &r2)) {
-            gpio_set_level(BSP_LCD_RST, 0);
-            if (BOARD_PIN_TOUCH_RST >= 0) {
-                gpio_set_level((gpio_num_t)BOARD_PIN_TOUCH_RST, 0);
-            }
+            gpio_set_level(BSP_LCD_RST, 0);                   /* lcd-hold (0.16.9) drained like base */
             s_rails[0] = r0;
             s_rails[1] = r1;
             s_rails[2] = r2;

@@ -284,6 +284,25 @@ int16_t axp_die_temp_c10(void)
     return (int16_t)(220 + (7274 - raw) / 2);
 }
 
+/* Charge termination at 25 mA, enabled (REG63H: bit 4 enable, bits 3:0 = 25 mA x N). The power-on
+ * default is 125 mA: Waveshare's factory firmware sets 25 mA, but a full power loss (2.06, Dec 10)
+ * brings back the default, and on the 2.06's ~245 mAh cell 125 mA (about 0.5C) ends the charge
+ * early: it came off the charger at 4.06-4.09 V instead of 4.13-4.15 V, roughly 5% less run time.
+ * Charge current (REG62H) is left as found: 400 mA from the factory firmware, or the chip's 200 mA
+ * after a power loss (gentler on the small cell). */
+void axp_configure_charger(void)
+{
+    uint8_t v;
+    if (!s_axp || !rd(0x63, &v)) {
+        return;
+    }
+    uint8_t want = (uint8_t)((v & 0xE0) | 0x10 | 0x01);
+    if (v != want) {
+        i2c_reg_write(s_axp, 0x63, want);
+    }
+    ESP_LOGI(TAG, "charge termination: 0x63=%02X -> %02X (25 mA)", v, want);
+}
+
 /* Power-path, regulator enables and output voltages, IRQ enables, raw (AXP2101 register map):
  * 0x00-0x01 status, 0x10 common config, 0x18 charger, 0x80 DCDC enables, 0x82-0x86 DCDC voltages,
  * 0x90-0x91 LDO enables, 0x92-0x9A LDO voltages, 0x40-0x42 IRQ enables, 0x30 ADC enables, 0x69 CHGLED,

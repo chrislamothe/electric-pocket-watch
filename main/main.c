@@ -84,6 +84,7 @@ void app_main(void)
         ESP_LOGE(TAG, "PMIC not available");
     } else {
         axp_configure_power_key();
+        axp_configure_charger();                /* 25 mA termination: a full charge, every board */
         axp_irq_quiet();                        /* no PMIC interrupt is used: none may hold IRQ low */
         battlog_init();
         battlog_sample("boot");
