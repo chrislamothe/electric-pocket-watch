@@ -10,3 +10,5 @@
  */
 void crashlog_boot(void);   /* after a crash reset: one event-log entry with task and PC */
 void crashlog_dump(void);
+/* Erase the stored crash if it came from the build whose ELF SHA-256 starts with elf_prefix. */
+void crashlog_drop(const char *elf_prefix);

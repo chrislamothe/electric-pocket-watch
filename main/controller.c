@@ -21,8 +21,6 @@
 #include "clock.h"
 #include "evlog.h"
 #include "hal/usb_serial_jtag_ll.h"
-#include "raillab.h"
-#include "sleeplab.h"
 #include "splash.h"
 #include "lowpower.h"
 
@@ -136,8 +134,6 @@ static void screen_on(const char *why)
              axp_vbus_good(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
     lowpower_off_end();
-    raillab_screen_on();                             /* rail test: every output back on first */
-    sleeplab_screen_on();                            /* LAB sleep test: undo the block's variant */
     lowpower_screen_on();                            /* panel out of deep standby, still dark */
     if (s_lvgl_paused) {
         esp_lv_adapter_resume();                     /* restart the LVGL worker and its tick */
@@ -172,8 +168,6 @@ static void screen_off(const char *why)
         ESP_LOGW(TAG, "LVGL pause timed out");
     }
     lowpower_screen_off();                           /* panel deep standby */
-    raillab_screen_off();                            /* rail test: this block's output off */
-    sleeplab_screen_off();                           /* LAB sleep test: block start or variant; may deep sleep */
     lowpower_off_begin();
     s_screen_on = false;
 }
@@ -422,16 +416,9 @@ static bool wait_for_wake(void)
             esp_sleep_enable_gpio_wakeup();
         }
         uint64_t wake_us = battlog_us_until_due();              /* battery log sample */
-        /* 1.75C sleep cap; the scheduled sync only when clock_background() may start it. 0.16.9:
-         * the sleep test held the sync back but not its deadline, so from 2 h after a quiet boot
-         * every sleep was capped at 1 ms (asleep 3.6%, ~40 mA) and the 2.06 ran flat. */
-        uint64_t time_us = clock_us_until_due(!sleeplab_active());
+        uint64_t time_us = clock_us_until_due();                /* 1.75C sleep cap, scheduled sync */
         if (time_us < wake_us) {
             wake_us = time_us < 1000 ? 1000 : time_us;
-        }
-        uint64_t lab_us = sleeplab_us_until_due();              /* LAB: deep block's settle minute */
-        if (lab_us < wake_us) {
-            wake_us = lab_us < 1000 ? 1000 : lab_us;
         }
         if (s_ignore_boot && wake_us > 1000000) {
             wake_us = 1000000;                                  /* look for the stuck button's release */
@@ -469,11 +456,7 @@ static void run_screen_off(void)
     }
     while (!s_screen_on) {
         bool w = wait_for_wake();
-        if (!sleeplab_active()) {
-            clock_background();                      /* daily sync, if on: only with the screen off */
-        }                                            /* LAB: no Wi-Fi in the middle of a test block */
-        raillab_tick();                              /* rail test (2.06): block bookkeeping */
-        sleeplab_tick();                             /* LAB sleep test: block bookkeeping; may deep sleep */
+        clock_background();                          /* daily sync, if on: only with the screen off */
         bool plugged = vbus_poll();
         if (plugged) {
             usb_reannounce();                        /* plugged in during sleep: make the host retry */
@@ -496,11 +479,7 @@ static void run_screen_off(void)
 void controller_run(void)
 {
     s_vbus = axp_vbus_good();
-    if (sleeplab_quiet_boot()) {
-        screen_off("lab");                           /* LAB: the deep-sleep block's timer: stay dark */
-    } else {
-        screen_on("boot");
-    }
+    screen_on("boot");
     while (1) {
         if (s_screen_on) {
             run_screen_on();

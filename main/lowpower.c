@@ -264,7 +264,3 @@ void lowpower_summary(char *buf, size_t len)
     }
 }
 
-uint32_t lowpower_wake_failures(void)
-{
-    return s_wake_failures;
-}

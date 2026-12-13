@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include "axp.h"
+#include "board.h"
 #include <stdint.h>
 #include "i2c_dev.h"
 #include "esp_log.h"
@@ -284,23 +285,35 @@ int16_t axp_die_temp_c10(void)
     return (int16_t)(220 + (7274 - raw) / 2);
 }
 
-/* Charge termination at 25 mA, enabled (REG63H: bit 4 enable, bits 3:0 = 25 mA x N). The power-on
- * default is 125 mA: Waveshare's factory firmware sets 25 mA, but a full power loss (2.06, Dec 10)
- * brings back the default, and on the 2.06's ~245 mAh cell 125 mA (about 0.5C) ends the charge
- * early: it came off the charger at 4.06-4.09 V instead of 4.13-4.15 V, roughly 5% less run time.
- * Charge current (REG62H) is left as found: 400 mA from the factory firmware, or the chip's 200 mA
- * after a power loss (gentler on the small cell). */
+/* Charger settings are written at every boot, so a PMIC that lost power (it then starts from its own
+ * defaults; the 2.06 did on Dec 10) charges the same as one still holding Waveshare's factory values.
+ *   REG63H termination: 25 mA, enabled (bit 4 enable, bits 3:0 = 25 mA x N), the factory value. The
+ *          chip default, 125 mA, ends the charge early on the 2.06's small cell: it came off the
+ *          charger at 4.06-4.09 V instead of 4.13-4.15 V.
+ *   REG62H charge current: BOARD_CHARGE_ICC where the board sets it (bits 4:0, AXP2101 datasheet:
+ *          8 = 200 mA, 10 = 400 mA); otherwise left as found. */
 void axp_configure_charger(void)
 {
     uint8_t v;
-    if (!s_axp || !rd(0x63, &v)) {
+    if (!s_axp) {
         return;
     }
-    uint8_t want = (uint8_t)((v & 0xE0) | 0x10 | 0x01);
-    if (v != want) {
-        i2c_reg_write(s_axp, 0x63, want);
+    if (rd(0x63, &v)) {
+        uint8_t want = (uint8_t)((v & 0xE0) | 0x10 | 0x01);
+        if (v != want) {
+            i2c_reg_write(s_axp, 0x63, want);
+        }
+        ESP_LOGI(TAG, "charge termination: 0x63=%02X -> %02X (25 mA)", v, want);
     }
-    ESP_LOGI(TAG, "charge termination: 0x63=%02X -> %02X (25 mA)", v, want);
+#ifdef BOARD_CHARGE_ICC
+    if (rd(0x62, &v)) {
+        uint8_t want = (uint8_t)((v & 0xE0) | (BOARD_CHARGE_ICC & 0x1F));
+        if (v != want) {
+            i2c_reg_write(s_axp, 0x62, want);
+        }
+        ESP_LOGI(TAG, "charge current: 0x62=%02X -> %02X", v, want);
+    }
+#endif
 }
 
 /* Power-path, regulator enables and output voltages, IRQ enables, raw (AXP2101 register map):
@@ -310,9 +323,9 @@ void axp_configure_charger(void)
  * compare boards: which rails are on, and how, while the watch sleeps. */
 void axp_dump(void)
 {
-    /* 0x61-0x64: precharge, constant charge current, termination current, charge voltage. The
-     * charge current is the AXP2101 power-on value (never written here); with it, the charge
-     * curve in BATTLOG gives the battery capacity. */
+    /* 0x61-0x64: precharge, constant charge current, termination current, charge voltage (see
+     * axp_configure_charger); with the charge current, the charge curve in BATTLOG bounds the
+     * battery capacity. */
     static const uint8_t regs[] = {0x00, 0x01, 0x10, 0x18, 0x30, 0x40, 0x41, 0x42, 0x48, 0x49, 0x4A, 0x61, 0x62, 0x63, 0x64,
                                    0x69, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96,
                                    0x97, 0x98, 0x99, 0x9A};
@@ -326,14 +339,4 @@ void axp_dump(void)
         }
     }
     printf("\n");
-}
-
-bool axp_reg_get(uint8_t reg, uint8_t *v)
-{
-    return rd(reg, v);
-}
-
-bool axp_reg_set(uint8_t reg, uint8_t v)
-{
-    return s_axp && i2c_reg_write(s_axp, reg, v) == ESP_OK;
 }

@@ -20,7 +20,7 @@
  *             │             ├─ Screen on: 5/10/20/30 s / always
  *             │             ├─ On while charging
  *             │             └─ Battery indicator
- *             ├─ System ────┬─ status block, rail test (2.06), send log, power off, restart,
+ *             ├─ System ────┬─ status block, send log, power off, restart,
  *             │             └─ factory reset
  *             └─ Close
  *
@@ -35,7 +35,6 @@
 #include "touch.h"
 #include "clock.h"
 #include "clock_rtc.h"
-#include "sleeplab.h"
 #include "controller.h"
 
 #include <stdio.h>
@@ -444,20 +443,6 @@ static void on_to_display(lv_event_t *e)  { (void)e; go(PAGE_DISPLAY); }
 static void on_to_system(lv_event_t *e)   { (void)e; s_reset_armed = s_off_armed = false; go(PAGE_SYSTEM); }
 static void on_to_time(lv_event_t *e)     { (void)e; go(PAGE_TIME); }
 
-/* LAB: sleep test (1.75 / 1.75-B, 2.06). The rail test it replaces keeps only its results. */
-static void on_sleeplab(lv_event_t *e)
-{
-    (void)e;
-    if (sleeplab_active()) {
-        sleeplab_stop();
-        snprintf(s_note, sizeof(s_note), "Sleep test stopped");
-    } else if (sleeplab_start()) {
-        snprintf(s_note, sizeof(s_note), "Sleep test started: about %d h, unplugged", sleeplab_hours());
-    } else {
-        snprintf(s_note, sizeof(s_note), "%s", sleeplab_status());
-    }
-    go(PAGE_SYSTEM);
-}
 static void on_to_settime(lv_event_t *e)  { (void)e; go(PAGE_SETTIME); }
 
 static void on_auto_sync(lv_event_t *e)
@@ -755,10 +740,6 @@ static void build_system(void)
     lv_obj_t *info = label(s_list, buf, &lv_font_montserrat_16, COL_TEXT);
     lv_obj_set_width(info, lv_pct(100));
     lv_label_set_long_mode(info, LV_LABEL_LONG_MODE_WRAP);
-    if (sleeplab_supported()) {
-        item2(s_list, sleeplab_active() ? "Stop sleep test" : "Start sleep test", sleeplab_status(), COL_DIM,
-              on_sleeplab);
-    }
     item(s_list, "Send log over USB", on_dump, NULL);
     item(s_list, "Power off", on_power_off, NULL);
     item(s_list, "Restart", on_restart, NULL);

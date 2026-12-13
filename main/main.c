@@ -13,14 +13,14 @@
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 #include "bsp/esp-bsp.h"
 #include "board.h"
 #include "axp.h"
 #include "battlog.h"
 #include "evlog.h"
 #include "crashlog.h"
-#include "raillab.h"
-#include "sleeplab.h"
 #include "esp_system.h"
 #include "buttons.h"
 #include "controller.h"
@@ -39,6 +39,37 @@
 #include "clock.h"
 
 static const char *TAG = "pocketwatch";
+
+/* Leftovers of the test builds (0.15-0.16): the clock lab's, rail test's and sleep test's NVS
+ * namespaces, the 0.15 sleep-learning key, and the 0.16.5 Settings crash (fixed in 0.16.6) whose
+ * core dump otherwise prints with every log. Each is checked first, so a clean unit writes nothing. */
+static void drop_lab_data(void)
+{
+    static const char *const NS[] = {"clocklab", "raillab", "sleeplab"};
+    for (size_t i = 0; i < sizeof(NS) / sizeof(NS[0]); i++) {
+        nvs_iterator_t it = NULL;
+        if (nvs_entry_find(NVS_DEFAULT_PART_NAME, NS[i], NVS_TYPE_ANY, &it) != ESP_OK) {
+            continue;                                     /* namespace empty or absent */
+        }
+        nvs_release_iterator(it);
+        nvs_handle_t h;
+        if (nvs_open(NS[i], NVS_READWRITE, &h) == ESP_OK) {
+            nvs_erase_all(h);
+            nvs_commit(h);
+            nvs_close(h);
+            ESP_LOGI(TAG, "removed old test data: %s", NS[i]);
+        }
+    }
+    nvs_handle_t w;
+    if (nvs_open("watch", NVS_READWRITE, &w) == ESP_OK) {
+        if (nvs_erase_key(w, "slp_ppm10") == ESP_OK) {
+            nvs_commit(w);
+            ESP_LOGI(TAG, "removed old key: slp_ppm10");
+        }
+        nvs_close(w);
+    }
+    crashlog_drop("c9cb0943d");                         /* 0.16.5 build: the fixed Settings crash */
+}
 
 /* Try one sync shortly after boot (saved network, or an open one if allowed); the result shows
  * under Settings > Wi-Fi. Without an RTC chip (1.75C) this is what sets the clock after a
@@ -60,11 +91,11 @@ void app_main(void)
     crashlog_boot();                            /* after a panic or watchdog: what crashed */
     evlog_dump();                               /* what led up to this boot (survives resets, not power-off) */
     settings_init();
+    drop_lab_data();                            /* 0.17.0: test results and stale records, once */
     net_init();
     settings_ui_init();
 
     ESP_ERROR_CHECK(bsp_i2c_init());
-    sleeplab_early(bsp_i2c_get_handle());       /* LAB: after the deep-sleep block, before the display */
     ESP_LOGI(TAG, "step: display start");
     lv_display_t *disp = display_start();
     if (!disp) {
@@ -88,8 +119,6 @@ void app_main(void)
         axp_irq_quiet();                        /* no PMIC interrupt is used: none may hold IRQ low */
         battlog_init();
         battlog_sample("boot");
-        raillab_init(bus);                      /* 2.06 rail test (needs the PMIC): results only */
-        sleeplab_init();                        /* LAB sleep test (PMIC, clock): resumes a run */
         controller_check_empty_at_boot();
     }
     buttons_init();
@@ -106,8 +135,6 @@ void app_main(void)
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 
-    if (!sleeplab_quiet_boot()) {               /* LAB: no Wi-Fi after the deep-sleep block's timer */
-        xTaskCreate(boot_sync_task, "boot_sync", 6144, NULL, 3, NULL);
-    }
+    xTaskCreate(boot_sync_task, "boot_sync", 6144, NULL, 3, NULL);
     controller_run();
 }

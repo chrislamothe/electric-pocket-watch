@@ -65,6 +65,3 @@ void axp_irq_quiet(void);                   /* disable every PMIC interrupt sour
 int16_t axp_die_temp_c10(void);
 /* SYSTEM,axp line for the USB log: raw power-path and regulator registers. */
 void axp_dump(void);
-/* Raw register access (rail test only). */
-bool axp_reg_get(uint8_t reg, uint8_t *v);
-bool axp_reg_set(uint8_t reg, uint8_t v);

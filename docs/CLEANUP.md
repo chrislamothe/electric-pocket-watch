@@ -1,24 +1,21 @@
 # Cleanup list
 
 Diagnostics and scaffolding added while stabilising timekeeping and battery life. Remove, shrink or
-put behind a debug setting once the 2.06 drain is fixed and 0.16.x is promoted to stable. Add to
+put behind a debug setting when 0.17.x is promoted to stable. Add to
 this list whenever something temporary goes in.
 
-## Remove when its job is done
+## Done in 0.17.0
 
-| Item | Where | Added | Remove when |
-|---|---|---|---|
-| Rail test (block rotation, Settings item, `RAILLAB` lines) | `main/raillab.c/.h`, `controller.c` hooks, `settings_ui.c` `on_raillab`, `battlog.c` `raillab_dump()`, `main.c` `raillab_init()` | 0.16.3 | The 2.06 drain cause is found and a permanent "output off during sleep" replaces it |
-| Sleep test (block rotation, deep and bare blocks, PMIC rail switching and restore, quiet boot, Settings item, `SLEEPLAB` lines) | `main/sleeplab.c/.h`; hooks in `main.c` (`sleeplab_early`, `sleeplab_init`, boot-sync skip), `controller.c` (screen on/off, tick, quiet boot, `clock_us_until_due(!sleeplab_active())`), `settings_ui.c` `on_sleeplab`, `battlog.c` `sleeplab_dump()`, `BOARD_SLEEPLAB_BARE` in the 2.06 `board.h` | 0.16.7 | The 1.75 / 2.06 sleep drain is found and the fix is permanent |
-| Panel re-standby helper | `lowpower_panel_restandby()` in `main/lowpower.c` | 0.16.7 | With the sleep test |
-| `sleeplab` NVS namespace on 1.75 / 2.06 units | NVS | 0.16.7 | Erase once on boot in the cleanup build |
-| Rail test Settings item | removed in 0.16.7 (results still dumped) | 0.16.7 | Remove the rest with the rail test |
-| Crash-decode workflow | `.github/workflows/decode.yml` | 0.16.6 | Keep: useful for any crash log |
-| Raw AXP register access | `axp_reg_get/set()` in `main/axp.c/.h` | 0.16.3 | With the rail test (keep only if the permanent fix needs it) |
-| Panel wake-failure accessor | `lowpower_wake_failures()` | 0.16.3 | With the rail test |
-| `raillab` NVS namespace on 2.06 units | NVS | 0.16.3 | Erase once on boot in the cleanup build |
-| `clocklab` NVS namespace on units that ran a lab | NVS | 0.15.x | Erase once on boot (the lab firmware itself was removed in 0.16.9) |
-| Stale 0.15 sleep-learning key `slp_ppm10` | NVS `watch` namespace | 0.15.0 | Erase once on boot |
+- Rail test (0.16.3) and sleep test (0.16.7-0.16.11): code, Settings item, controller and boot
+  hooks, `RAILLAB` / `SLEEPLAB` lines, `BOARD_SLEEPLAB_BARE`, the rail-switching helpers
+  (`axp_reg_get/set`), `lowpower_wake_failures()`. History: git v0.16.3-v0.16.11.
+- One-time cleanup at boot (`drop_lab_data()` in `main.c`): NVS namespaces `clocklab`, `raillab`,
+  `sleeplab`, the 0.15 key `slp_ppm10`, and the stored 0.16.5 Settings crash (build c9cb0943d,
+  fixed in 0.16.6). Each is checked first; a clean unit writes nothing. Remove the helper once no
+  unit runs anything older than 0.17.0.
+
+Kept: crash-decode workflow (`.github/workflows/decode.yml`), the charger settings written at boot
+(`axp_configure_charger()`), the PMIC register line in the USB log.
 
 ## Shrink or put behind a "Diagnostics" setting (off by default)
 

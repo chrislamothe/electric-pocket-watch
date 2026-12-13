@@ -25,7 +25,10 @@
 #define BOARD_TOUCH_BOOT_MS   300   /* after the reset pulse, before it takes commands */
 #define BOARD_PIN_SPEAKER_PA  BSP_POWER_AMP_IO      /* GPIO46 */
 #define BOARD_PIN_MOTOR       18    /* MMBT3904 base: high = vibrate; kept low (main/parked.c) */
-#define BOARD_SLEEPLAB_BARE   1     /* LAB: every switchable rail can go off (rail test, 0.16.3) */
+/* Charge current, AXP2101 REG62H code: 8 = 200 mA. The cell takes in at most ~230 mAh from empty to
+ * full (it reaches "charged" within 65-69 min at 200 mA), so the factory 400 mA is ~1.7C; at 200 mA
+ * a charge takes ~15 min longer because most of it is the constant-voltage finish. */
+#define BOARD_CHARGE_ICC      0x08
 
 void board_init(i2c_master_bus_handle_t bus);
 bool board_pwr_down(void);

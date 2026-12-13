@@ -49,9 +49,21 @@ void crashlog_dump(void)
     fflush(stdout);
 }
 
+void crashlog_drop(const char *elf_prefix)
+{
+    static esp_core_dump_summary_t s;
+    size_t n = strlen(elf_prefix);
+    if (summary(&s) && strncmp((const char *)s.app_elf_sha256, elf_prefix, n) == 0) {
+        if (esp_core_dump_image_erase() == ESP_OK) {
+            printf("CRASH,erased stored crash of build %s (fixed)\n", elf_prefix);
+        }
+    }
+}
+
 #else
 
 void crashlog_boot(void) {}
+void crashlog_drop(const char *elf_prefix) { (void)elf_prefix; }
 void crashlog_dump(void) { printf("CRASH,disabled\n"); }
 
 #endif

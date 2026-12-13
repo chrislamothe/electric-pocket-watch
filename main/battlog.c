@@ -10,8 +10,6 @@
 #include "evlog.h"
 #include "clock.h"
 #include "crashlog.h"
-#include "raillab.h"
-#include "sleeplab.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -304,8 +302,6 @@ void battlog_dump(void)
     fflush(stdout);
     clock_history_dump();
     crashlog_dump();
-    raillab_dump();
-    sleeplab_dump();
     evlog_dump();
 }
 
