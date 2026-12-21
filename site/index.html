@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Electric Pocket Watch</title>
-<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<!-- Pinned: the "Copy all" button below is added inside this version's Logs view. -->
+<script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
 <style>
   :root { --bg:#0d0c0a; --card:#17150f; --ink:#efe8d6; --dim:#a89f88; --brass:#c9a04a; --line:#2c281e; }
   * { box-sizing: border-box; }
@@ -124,6 +125,61 @@ for (const [id, file] of [['v-stable', 'manifest-stable.json'], ['v-test', 'mani
     .then((m) => { document.getElementById(id).textContent = m.version; })
     .catch(() => {});
 }
+
+// "Copy all" in the installer's Logs & Console view. The view only offers "Download Logs", which
+// also resets the watch; this copies everything the console has received without touching it.
+function copyText(text, host) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    return navigator.clipboard.writeText(text);
+  }
+  // Fallback: a textarea inside the open dialog (the page behind a modal dialog is inert).
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.cssText = 'position:fixed;left:-9999px;top:0;';
+  host.append(ta);
+  ta.select();
+  const ok = document.execCommand('copy');
+  ta.remove();
+  return ok ? Promise.resolve() : Promise.reject(new Error('copy failed'));
+}
+
+function addCopyButton(root) {
+  const con = root.querySelector('ewt-console');
+  const actions = con && root.querySelector('div[slot="actions"]');
+  if (!actions || actions.querySelector('.epw-copy')) return;
+  const btn = document.createElement('ew-text-button');
+  btn.className = 'epw-copy';
+  btn.textContent = 'Copy all';
+  btn.addEventListener('click', async () => {
+    const text = con.logs().replace(/\n+$/, '') + '\n';
+    const lines = text.split('\n').length - 1;
+    try {
+      await copyText(text, actions);
+      btn.textContent = `Copied ${lines.toLocaleString()} lines`;
+    } catch (e) {
+      btn.textContent = 'Copy failed: use Download Logs';
+    }
+    setTimeout(() => { btn.textContent = 'Copy all'; }, 3000);
+  });
+  actions.prepend(btn);
+}
+
+// The installer adds its dialog to <body> when a Connect button is clicked; watch it for the Logs view.
+function hookDialog(dialog) {
+  const root = dialog.shadowRoot;
+  if (!root) return;
+  new MutationObserver(() => addCopyButton(root)).observe(root, { childList: true, subtree: true });
+  addCopyButton(root);
+}
+new MutationObserver((records) => {
+  for (const r of records) {
+    for (const n of r.addedNodes) {
+      if (n.localName !== 'ewt-install-dialog') continue;
+      if (n.shadowRoot) hookDialog(n);
+      else customElements.whenDefined('ewt-install-dialog').then(() => hookDialog(n));
+    }
+  }
+}).observe(document.body, { childList: true });
 </script>
 </body>
 </html>
