@@ -10,7 +10,7 @@ this list whenever something temporary goes in.
   hooks, `RAILLAB` / `SLEEPLAB` lines, `BOARD_SLEEPLAB_BARE`, the rail-switching helpers
   (`axp_reg_get/set`), `lowpower_wake_failures()`. History: git v0.16.3-v0.16.11.
 - One-time cleanup at boot (`drop_lab_data()` in `main.c`): NVS namespaces `clocklab`, `raillab`,
-  `sleeplab`, the 0.15 key `slp_ppm10`, and the stored 0.16.5 Settings crash (build c9cb0943d,
+  `sleeplab`, the 0.15 key `slp_ppm10`, and the stored 0.16.5 Settings crash (builds c9cb0943d and b4f13541f (1.75C),
   fixed in 0.16.6). Each is checked first; a clean unit writes nothing. Remove the helper once no
   unit runs anything older than 0.17.0.
 

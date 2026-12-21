@@ -68,7 +68,8 @@ static void drop_lab_data(void)
         }
         nvs_close(w);
     }
-    crashlog_drop("c9cb0943d");                         /* 0.16.5 build: the fixed Settings crash */
+    crashlog_drop("c9cb0943d");                         /* 0.16.5, 1.75 / 2.06 build: fixed Settings crash */
+    crashlog_drop("b4f13541f");                         /* 0.16.5, 1.75C build: the same crash */
 }
 
 /* Try one sync shortly after boot (saved network, or an open one if allowed); the result shows
