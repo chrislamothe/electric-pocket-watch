@@ -98,3 +98,43 @@ bool cm_promote(const cm_cal_t *cur, const cm_obs_t *obs, int n, cm_cal_t *out);
 
 /* Shown as approximate? */
 bool cm_degraded(bool unc_known, int64_t unc_us);
+
+/*
+ * RTC TRIM (1.75 / 1.75-B / 2.06). The PCF85063's crystal runs at its own fixed rate: -23 ppm on a
+ * 2.06 and -35 ppm on a 1.75-B (sync history, Dec 2026), against the 25 ppm the firmware assumed.
+ * Its offset register adds or removes clock pulses: in MODE 1 one LSB is 4.069 ppm, corrected every
+ * 4 minutes, two's complement -64..+63; a positive value slows the clock (NXP PCF85063A, Offset
+ * register and calibration example). The rate is measured from network checks: each one compares the
+ * time the RTC kept since the last network-sourced RTC write with the network time.
+ *
+ * Rates here are the RTC's own rate (no trim) in ppb, + = fast. An interval measured with trim code c
+ * observed err/span = rate - c x step, so rate = err/span + c x step.
+ */
+#define CM_RTC_STEP_PPB        4069                /* one offset LSB, MODE 1 */
+#define CM_RTC_CODE_MIN        (-64)
+#define CM_RTC_CODE_MAX        63
+#define CM_RTC_CODE_UNKNOWN    (-128)              /* register not read: interval not usable */
+#define CM_RTC_MIN_SPAN_S      (6LL * 3600)        /* shorter intervals: network noise dominates */
+#define CM_RTC_MIN_TOTAL_S     (24LL * 3600)
+#define CM_RTC_FIT_MAX         10                  /* newest usable intervals */
+#define CM_RTC_OUTLIER_PPB     15000               /* from the median: interrupted interval, not drift */
+#define CM_RTC_MAX_PPB         200000              /* larger is a fault, not a crystal */
+#define CM_RTC_UNTRIMMED_PPB   50000               /* rate bound before a fit */
+#define CM_RTC_MIN_BOUND_PPB   5000                /* never claim better than 5 ppm */
+
+typedef struct {
+    int64_t span_s;            /* since the RTC was written from the network */
+    int64_t err_us;            /* time the RTC kept minus network time: - = slow */
+    int8_t code;               /* trim code in effect over the interval, or CM_RTC_CODE_UNKNOWN */
+} cm_rtc_obs_t;
+
+/* Span-weighted RTC rate over the newest CM_RTC_FIT_MAX usable intervals of obs[0..n) (oldest
+ * first), outliers dropped. Needs two intervals and CM_RTC_MIN_TOTAL_S. *used = intervals kept. */
+bool cm_rtc_fit(const cm_rtc_obs_t *obs, int n, int32_t *rate_ppb, int32_t *sd_ppb, int *used);
+
+/* Trim code that cancels rate_ppb (nearest step, clamped). */
+int cm_rtc_code(int32_t rate_ppb);
+
+/* Rate bound for the time the RTC keeps with code applied: the residual rate plus 2 sd, at least
+ * CM_RTC_MIN_BOUND_PPB; CM_RTC_UNTRIMMED_PPB without a fit. */
+int32_t cm_rtc_bound_ppb(bool fitted, int32_t rate_ppb, int32_t sd_ppb, int code);

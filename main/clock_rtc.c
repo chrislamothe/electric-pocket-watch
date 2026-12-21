@@ -10,7 +10,9 @@ static const char *TAG = "rtc";
 
 #define RTC_ADDR        0x51
 #define REG_CTRL1       0x00
+#define REG_OFFSET      0x02
 #define REG_SECONDS     0x04
+#define OFFSET_MODE1    0x80
 #define CTRL1_STOP      0x20
 #define CTRL1_12_24     0x02
 #define SECONDS_OS      0x80
@@ -261,4 +263,33 @@ pcf_status_t pcf_write(int64_t (*now_us)(void))
     ESP_LOGI(TAG, "RTC set to %04d-%02d-%02d %02d:%02d:%02d UTC, running and verified", u.tm_year + 1900,
              u.tm_mon + 1, u.tm_mday, u.tm_hour, u.tm_min, u.tm_sec);
     return PCF_OK;
+}
+
+bool pcf_offset_get(int *code, bool *mode1)
+{
+    uint8_t v;
+    if (!rd(REG_OFFSET, &v, 1)) {
+        return false;
+    }
+    int c = v & 0x7F;
+    *code = c >= 64 ? c - 128 : c;                 /* 7-bit two's complement */
+    *mode1 = (v & OFFSET_MODE1) != 0;
+    return true;
+}
+
+pcf_status_t pcf_offset_set(int code)
+{
+    if (code < -64 || code > 63) {
+        return PCF_BAD_DATA;
+    }
+    const uint8_t w[2] = {REG_OFFSET, (uint8_t)(OFFSET_MODE1 | ((uint8_t)code & 0x7F))};
+    if (!wr(w, sizeof(w))) {
+        return PCF_BUS;
+    }
+    int got;
+    bool m1;
+    if (!pcf_offset_get(&got, &m1)) {
+        return PCF_BUS;
+    }
+    return got == code && m1 ? PCF_OK : PCF_VERIFY;
 }

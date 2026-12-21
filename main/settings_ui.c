@@ -15,7 +15,7 @@
  *             │             ├─ Sync now
  *             │             ├─ Set by hand ── +-1 day / hour / minute, seconds to :00 now
  *             │             ├─ Daily (1.75C) / Weekly (RTC boards) sync: On/Off - saved network, screen off
- *             │             ├─ Auto-calibrate: On/Off, Reset calibration (1.75C: no RTC chip)
+ *             │             ├─ Auto-calibrate: On/Off, Reset calibration (1.75C: sleep clock; RTC boards: RTC trim)
  *             ├─ Display ───┬─ Brightness: 20..100 %
  *             │             ├─ Screen on: 5/10/20/30 s / always
  *             │             ├─ On while charging
@@ -463,7 +463,7 @@ static void on_cal_reset(lv_event_t *e)
 {
     (void)e;
     clock_cal_reset();
-    snprintf(s_note, sizeof(s_note), "Calibration back to the default");
+    snprintf(s_note, sizeof(s_note), "%s", pcf_present() ? "RTC trim back to 0" : "Calibration back to the default");
     go(PAGE_TIME);
 }
 
@@ -672,11 +672,10 @@ static void build_time(void)
     char txt[40];
     snprintf(txt, sizeof(txt), "%s sync: %s", pcf_present() ? "Weekly" : "Daily", settings_get_int("auto_sync", CLOCK_AUTO_SYNC_DEFAULT) ? "On" : "Off");
     item(s_list, txt, on_auto_sync, NULL);
-    if (!pcf_present()) {
-        snprintf(txt, sizeof(txt), "Auto-calibrate: %s", settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT) ? "On" : "Off");
-        item(s_list, txt, on_auto_cal, NULL);
-        item(s_list, "Reset calibration", on_cal_reset, NULL);
-    }
+    /* 1.75C: the sleep-clock calibration; RTC boards: the RTC trim (0.18) */
+    snprintf(txt, sizeof(txt), "Auto-calibrate: %s", settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT) ? "On" : "Off");
+    item(s_list, txt, on_auto_cal, NULL);
+    item(s_list, "Reset calibration", on_cal_reset, NULL);
     item(s_list, "Back", on_to_main, NULL);
     if (!note) {
         set_status("Auto sync: saved network, screen off only");

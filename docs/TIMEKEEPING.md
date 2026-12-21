@@ -403,3 +403,30 @@ an automatic sync with the screen off compared the network against the bridge an
 as clock error ("+15.9 s after 2.0 h"). 0.16.8: per-board defaults (board.h BOARD_SLEEP_CAL_PPB:
 1.75C -7480, 1.75 -5300, 2.06 -6700 ppm), a stored default is replaced by today's default, and the
 automatic sync re-anchors on the RTC before it starts.
+
+## 0.18: RTC trim on the 1.75 / 1.75-B / 2.06 (2026-12-21)
+
+Measured from the sync histories (network checks, time the RTC kept since its last network write):
+
+| Board | Intervals | Rate | Spread | Over the 7-day sync interval |
+|---|---|---|---|---|
+| 2.06 | 10 (6-69 h) | -23.1 ppm | 1.8 ppm | -14 s |
+| 1.75-B | 6 (8-145 h) | -35.8 ppm | 1.1 ppm | -22 s |
+
+The firmware assumed a 25 ppm bound: every 1.75-B check and 2 of 11 2.06 checks were outside the
+uncertainty the watch stated. [measured]
+
+0.18:
+- The PCF85063 offset register (02h) is set in MODE 1: 4.069 ppm per LSB, correction every 4 minutes,
+  two's complement -64..+63, a positive code slows the clock (NXP PCF85063A data sheet, offset register
+  and calibration example). [verified]
+- The code is fitted from the history (`cm_rtc_fit`: span-weighted mean of the newest 10 checks of
+  6 h or more, outliers over 15 ppm from the median dropped, needs 2 checks and 24 h) and changed only
+  right after a network write, so each interval has one code; each check records the code read from the
+  chip. Expected codes: 2.06 -6, 1.75-B -9 (residual about +1.5 ppm). [inferred]
+- Rate bound: 50 ppm until measured; then the residual rate plus 2 sd, at least 5 ppm.
+- The register returns to 0 when the chip loses power: it is re-applied at start-up and after every
+  RTC write. Settings > Time > reset calibration sets it to 0.
+- The 0.17 history is converted at first start; old checks count with code 0.
+- Log: `RTCTRIM` line; `CLOCKHIST` gains `rtc_span_s,rtc_code`; System page: "RTC drift ... trim ...",
+  and "Last check" is the RTC's error over its span.

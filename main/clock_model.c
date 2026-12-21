@@ -224,3 +224,113 @@ bool cm_degraded(bool unc_known, int64_t unc_us)
 {
     return !unc_known || unc_us > CM_DEGRADED_US;
 }
+
+/* ---------------------------------------------------------------- RTC trim */
+
+static double sqrt_pos(double v)
+{
+    if (v <= 0) {
+        return 0;
+    }
+    double r = v > 1 ? v : 1;
+    for (int i = 0; i < 80; i++) {
+        r = 0.5 * (r + v / r);
+    }
+    return r;
+}
+
+bool cm_rtc_fit(const cm_rtc_obs_t *obs, int n, int32_t *rate_ppb, int32_t *sd_ppb, int *used)
+{
+    double rate[CM_RTC_FIT_MAX], span[CM_RTC_FIT_MAX];
+    int k = 0;
+    for (int i = n - 1; i >= 0 && k < CM_RTC_FIT_MAX; i--) {
+        const cm_rtc_obs_t *o = &obs[i];
+        if (o->span_s < CM_RTC_MIN_SPAN_S || o->code == CM_RTC_CODE_UNKNOWN || o->code < CM_RTC_CODE_MIN ||
+            o->code > CM_RTC_CODE_MAX) {
+            continue;
+        }
+        double r = (double)o->err_us * 1000.0 / (double)o->span_s + (double)o->code * CM_RTC_STEP_PPB;
+        if (r <= -CM_RTC_MAX_PPB || r >= CM_RTC_MAX_PPB) {
+            continue;
+        }
+        rate[k] = r;
+        span[k] = (double)o->span_s;
+        k++;
+    }
+    if (k < 2) {
+        return false;
+    }
+    /* median (insertion sort of a copy) */
+    double s[CM_RTC_FIT_MAX];
+    memcpy(s, rate, sizeof(double) * k);
+    for (int i = 1; i < k; i++) {
+        double v = s[i];
+        int j = i - 1;
+        while (j >= 0 && s[j] > v) {
+            s[j + 1] = s[j];
+            j--;
+        }
+        s[j + 1] = v;
+    }
+    double med = k % 2 ? s[k / 2] : 0.5 * (s[k / 2 - 1] + s[k / 2]);
+    double w = 0, sum = 0;
+    int kept = 0;
+    for (int i = 0; i < k; i++) {
+        if (rate[i] - med > CM_RTC_OUTLIER_PPB || med - rate[i] > CM_RTC_OUTLIER_PPB) {
+            continue;
+        }
+        sum += rate[i] * span[i];
+        w += span[i];
+        kept++;
+    }
+    if (kept < 2 || w < (double)CM_RTC_MIN_TOTAL_S) {
+        return false;
+    }
+    double mean = sum / w, var = 0;
+    for (int i = 0; i < k; i++) {
+        if (rate[i] - med > CM_RTC_OUTLIER_PPB || med - rate[i] > CM_RTC_OUTLIER_PPB) {
+            continue;
+        }
+        var += span[i] * (rate[i] - mean) * (rate[i] - mean);
+    }
+    var /= w;
+    double sd = sqrt_pos(var);
+    *rate_ppb = (int32_t)(mean < 0 ? mean - 0.5 : mean + 0.5);
+    *sd_ppb = (int32_t)(sd + 0.5);
+    if (used) {
+        *used = kept;
+    }
+    return true;
+}
+
+int cm_rtc_code(int32_t rate_ppb)
+{
+    int64_t r = rate_ppb;
+    int64_t c = r >= 0 ? (r + CM_RTC_STEP_PPB / 2) / CM_RTC_STEP_PPB : -((-r + CM_RTC_STEP_PPB / 2) / CM_RTC_STEP_PPB);
+    if (c < CM_RTC_CODE_MIN) {
+        c = CM_RTC_CODE_MIN;
+    }
+    if (c > CM_RTC_CODE_MAX) {
+        c = CM_RTC_CODE_MAX;
+    }
+    return (int)c;
+}
+
+int32_t cm_rtc_bound_ppb(bool fitted, int32_t rate_ppb, int32_t sd_ppb, int code)
+{
+    if (!fitted) {
+        return CM_RTC_UNTRIMMED_PPB;
+    }
+    int64_t resid = (int64_t)rate_ppb - (int64_t)code * CM_RTC_STEP_PPB;
+    if (resid < 0) {
+        resid = -resid;
+    }
+    int64_t b = resid + 2LL * (sd_ppb > 0 ? sd_ppb : 0);
+    if (b < CM_RTC_MIN_BOUND_PPB) {
+        b = CM_RTC_MIN_BOUND_PPB;
+    }
+    if (b > CM_RTC_MAX_PPB) {
+        b = CM_RTC_MAX_PPB;
+    }
+    return (int32_t)b;
+}

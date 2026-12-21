@@ -40,3 +40,8 @@ pcf_status_t pcf_read_edge(int64_t *utc_s, int64_t *mono_us, int64_t *window_us)
  * S + 0.492 s: first increment 0.5078 s after release, PCF85063A 8.2.1.4), restarts the clock on
  * every path, then verifies: running, OS clear, and reading S+1 after the next rollover. */
 pcf_status_t pcf_write(int64_t (*now_us)(void));
+
+/* Offset register (02h): trim code -64..+63, MODE 1 (one LSB 4.069 ppm, corrected every 4 minutes;
+ * a positive code slows the clock). Reset to 0 when the chip loses power. */
+bool pcf_offset_get(int *code, bool *mode1);
+pcf_status_t pcf_offset_set(int code);              /* MODE 1; verified by read-back */

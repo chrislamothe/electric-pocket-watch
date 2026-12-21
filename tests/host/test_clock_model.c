@@ -159,6 +159,65 @@ static void test_promote(void)
     CHECK(!cm_promote(&cur, o, 2, &out));                         /* needs two to fit plus one held out */
 }
 
+
+/* Intervals from the Dec 2026 sync histories (span s, shown error us; trim code 0). */
+static const cm_rtc_obs_t RTC_206[] = {
+    {173160, -4673037, 0}, {247680, -5877374, 0}, {74880, -1403594, 0}, {118440, -2728124, 0},
+    {129240, -2942643, 0}, {27720, -562183, 0},   {59040, -1395586, 0}, {28800, -629321, 0},
+    {59760, -1470114, 0},  {22320, -486852, 0},   {60840, -1623045, 0},
+};
+static const cm_rtc_obs_t RTC_175B[] = {
+    {522752, -18819655, 0}, {250290, -9123505, 0}, {71864, -2485885, 0},
+    {40489, -1410043, 0},   {178523, -6481331, 0}, {28876, -854670, 0},
+};
+
+static void test_rtc_fit_real(void)
+{
+    int32_t r, sd;
+    int used;
+    CHECK(cm_rtc_fit(RTC_206, 11, &r, &sd, &used));
+    printf("  2.06: %+.1f ppm sd %.1f, %d intervals, code %d, bound %.1f ppm\n", r / 1000.0, sd / 1000.0, used,
+           cm_rtc_code(r), cm_rtc_bound_ppb(true, r, sd, cm_rtc_code(r)) / 1000.0);
+    CHECK(r < -20000 && r > -26000);
+    CHECK(cm_rtc_code(r) == -6);
+    CHECK(cm_rtc_fit(RTC_175B, 6, &r, &sd, &used));
+    printf("  1.75-B: %+.1f ppm sd %.1f, %d intervals, code %d, bound %.1f ppm\n", r / 1000.0, sd / 1000.0, used,
+           cm_rtc_code(r), cm_rtc_bound_ppb(true, r, sd, cm_rtc_code(r)) / 1000.0);
+    CHECK(r < -32000 && r > -38000);
+    CHECK(cm_rtc_code(r) == -9);
+    /* untrimmed, the fitted rate is inside the bound the clock now states */
+    CHECK(cm_rtc_bound_ppb(true, r, sd, 0) >= -r);
+    CHECK(cm_rtc_bound_ppb(false, 0, 0, 0) == CM_RTC_UNTRIMMED_PPB);
+}
+
+static void test_rtc_fit_rules(void)
+{
+    int32_t r, sd;
+    int used;
+    /* one interval, or too little span: no fit */
+    cm_rtc_obs_t one[] = {{86400, -3000000, 0}};
+    CHECK(!cm_rtc_fit(one, 1, &r, &sd, &used));
+    cm_rtc_obs_t shortspan[] = {{7 * 3600, -800000, 0}, {8 * 3600, -900000, 0}};
+    CHECK(!cm_rtc_fit(shortspan, 2, &r, &sd, &used));
+    /* short and unknown-code intervals skipped */
+    cm_rtc_obs_t mixed[] = {{3600, -500000, 0}, {86400, -3024000, 0}, {86400, -3024000, CM_RTC_CODE_UNKNOWN},
+                            {86400, -3024000, 0}};
+    CHECK(cm_rtc_fit(mixed, 4, &r, &sd, &used) && used == 2 && r == -35000);
+    /* trimmed intervals give the RTC's own rate back: -35 ppm RTC, code -9 leaves +1.621 ppm */
+    int64_t resid = -35000 + 9 * CM_RTC_STEP_PPB;           /* ppb */
+    cm_rtc_obs_t trimmed[] = {{86400, -35000LL * 86400 / 1000, 0}, {172800, resid * 172800 / 1000, -9},
+                              {86400, resid * 86400 / 1000, -9}};
+    CHECK(cm_rtc_fit(trimmed, 3, &r, &sd, &used) && used == 3 && r == -35000 && sd == 0);
+    CHECK(cm_rtc_bound_ppb(true, r, sd, -9) == CM_RTC_MIN_BOUND_PPB);
+    /* an interrupted interval (RTC set by hand in between) is dropped as an outlier */
+    cm_rtc_obs_t outl[] = {{86400, -3024000, 0}, {86400, -3024000, 0}, {86400, +20000000, 0}};
+    CHECK(cm_rtc_fit(outl, 3, &r, &sd, &used) && used == 2 && r == -35000);
+    /* codes: nearest step, clamped */
+    CHECK(cm_rtc_code(0) == 0);
+    CHECK(cm_rtc_code(2034) == 0 && cm_rtc_code(2035) == 1 && cm_rtc_code(-2035) == -1);
+    CHECK(cm_rtc_code(-1000000) == CM_RTC_CODE_MIN && cm_rtc_code(1000000) == CM_RTC_CODE_MAX);
+}
+
 int main(void)
 {
     test_inverse_exact();
@@ -170,6 +229,8 @@ int main(void)
     test_validate_and_qualify();
     test_fit();
     test_promote();
+    test_rtc_fit_real();
+    test_rtc_fit_rules();
     printf("%d checks, %d failed\n", s_run, s_fail);
     return s_fail ? 1 : 0;
 }
