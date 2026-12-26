@@ -18,6 +18,8 @@ dials, screen off until you wake it, Wi-Fi only for setting the clock. Supported
   - **Calendar**: triple calendar with a moon phase. It has day and month windows, a 1–31 date ring read by a brass pointer, a live moon-phase window at 6 and a red seconds hand.
   - **Railroad**: cream enamel, heavy serif numerals, spade hands and a seconds sub-dial.
   - **Railroad night**: the railroad dial inverted to black, the easiest on an AMOLED battery.
+  - **Railroad 24** and **Railroad 24 night**: the traditional railroad 24-hour dial: red 13-24 inside
+    the black 1-12, every five minutes numbered, blued spade hands (cream at night).
 - **Buttons, plus touch in Settings**: the watch is operated with BOOT and PWR. Touch works
   only while the Settings menu is open; the touch controller sleeps the rest of the time. The
   accelerometer and audio chips are not used and are powered down to save battery.
@@ -166,7 +168,7 @@ main/
   faces.c           face manager, battery indicator, status messages
   face_analog.c     Roman, Arabic, Black
   face_calendar.c   triple calendar / moon phase
-  face_railroad.c   Railroad and Railroad night
+  face_railroad.c   Railroad, Railroad night, Railroad 24 and Railroad 24 night
   settings_ui.c     on-watch Settings menu
   net.c             Wi-Fi join/scan, SNTP, open-network fallback
   improv.c          Improv Wi-Fi over USB serial (used by the install page)

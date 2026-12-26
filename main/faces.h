@@ -49,3 +49,5 @@ extern const watch_face_t face_black;
 extern const watch_face_t face_calendar;
 extern const watch_face_t face_railroad;
 extern const watch_face_t face_railroad_night;
+extern const watch_face_t face_railroad24;
+extern const watch_face_t face_railroad24_night;
