@@ -11,7 +11,7 @@ dials, screen off until you wake it, Wi-Fi only for setting the clock. Supported
 
 ## Features
 
-- **Six dials**, all running to the edge of the glass:
+- **Eight dials**, all running to the edge of the glass:
   - **Roman**: roman numerals with a running-seconds sub-dial at 6.
   - **Arabic**: arabic numerals with a red centre seconds hand.
   - **Black**: black dial, large cream numerals, an outer 5–60 minute ring and silver hands.
@@ -20,6 +20,8 @@ dials, screen off until you wake it, Wi-Fi only for setting the clock. Supported
   - **Railroad night**: the railroad dial inverted to black, the easiest on an AMOLED battery.
   - **Railroad 24** and **Railroad 24 night**: the traditional railroad 24-hour dial: red 13-24 inside
     the black 1-12, every five minutes numbered, blued spade hands (cream at night).
+- **Favorite faces**: save the dials you use in Settings > Favorite faces, and PWR steps through only
+  those.
 - **Buttons, plus touch in Settings**: the watch is operated with BOOT and PWR. Touch works
   only while the Settings menu is open; the touch controller sleeps the rest of the time. The
   accelerometer and audio chips are not used and are powered down to save battery.
@@ -36,8 +38,8 @@ dials, screen off until you wake it, Wi-Fi only for setting the clock. Supported
   (daily on the 1.75C, weekly on the clock-chip boards), and from Settings > Time > Sync now. It uses your saved
   network, or an open network if allowed. Wi-Fi is off the rest of the time.
 - **Settings on the watch**: double-press PWR; touch an item, or press PWR to move the highlight
-  and hold it to select. Live Wi-Fi status, brightness, screen-on time, battery indicator, restart and factory
-  reset. The Wi-Fi network itself is saved from the install web page over USB.
+  and hold it to select. Favorite faces, live Wi-Fi status, brightness, screen-on time, battery indicator,
+  restart and factory reset. The Wi-Fi network itself is saved from the install web page over USB.
 - **Recovers from hangs**: a watchdog reboots the watch if the firmware ever locks up.
 
 ## Hardware
@@ -80,13 +82,13 @@ Board differences the firmware handles (details in [boards/README.md](boards/REA
 3. Choose **Install**. When it finishes, the page asks for your Wi-Fi network and password. The
    watch joins once, sets its clock and turns Wi-Fi off again.
 
-Installing again erases saved settings and Wi-Fi. Browser USB access isn't available on iOS or
-Android.
+Installing again keeps the saved settings, favorite faces and Wi-Fi. If the installer offers to erase
+the device, that clears them. Browser USB access isn't available on iOS or Android.
 
 ### From the command line
 
 Each CI run publishes one artifact per board, `firmware-<id>` (`175c`, `175`, `206`), holding a
-merged image flashed at offset 0.
+merged image flashed at offset 0. This also erases the saved settings and Wi-Fi.
 
 ```sh
 gh run download <run-id> -R chrislamothe/electric-pocket-watch -n firmware-206 -D fw
@@ -100,7 +102,7 @@ esptool.py --chip esp32s3 -p COM3 -b 460800 write_flash 0x0 fw/firmware-206.bin
 | **BOOT** press (screen off) | Wake |
 | **BOOT** press (screen on) | Screen off |
 | In Settings: **BOOT** press | Back to the watch face (press again to turn the screen off) |
-| **PWR** press | Next face (read after ~0.35 s, to allow a double press) |
+| **PWR** press | Next favorite face, or the next face if none are saved (read after ~0.35 s, to allow a double press) |
 | **PWR** double press | Open or close Settings |
 | In Settings: **PWR** press / hold | Highlight the next item / select it |
 | **PWR** press (screen off) | Nothing: only BOOT wakes the watch |
@@ -110,6 +112,8 @@ Power off is in **Settings > System > Power off** (select twice).
 
 ### Settings
 
+- **Favorite faces**: select a face to save it (filled star), select it again to remove it. With
+  favorites saved, PWR steps through only those. With none saved, it steps through all eight.
 - **Wi-Fi**
   - Live status: radio state, saved network, last sync time and result.
   - **Set time now**
@@ -166,6 +170,7 @@ main/
   main.c            boot sequence, boot-time sync
   controller.c      screen on/off, buttons, light sleep and wake sources
   faces.c           face manager, battery indicator, status messages
+  faces_fav.h       which face PWR goes to, given the saved favorites
   face_analog.c     Roman, Arabic, Black
   face_calendar.c   triple calendar / moon phase
   face_railroad.c   Railroad, Railroad night, Railroad 24 and Railroad 24 night
@@ -181,6 +186,7 @@ main/
   axp.c buttons.c settings.c watch_time.c i2c_dev.c
   fonts/            Abril Fatface digits for the railroad dials (generated with lv_font_conv)
 site/               ESP Web Tools install page and manifest
+tests/host/         clock model and favorite faces tests, run on a PC: make -C tests/host
 tools/wifi.py       command-line Improv client, for debugging
 ```
 

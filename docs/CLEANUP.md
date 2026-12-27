@@ -43,4 +43,9 @@ Kept: crash-decode workflow (`.github/workflows/decode.yml`), the charger settin
 ## Other tidy-ups
 
 - `docs/TIMEKEEPING.md`: move the lab history (runs 1-6) to an appendix; keep the design and current results at the top.
+- 2.06 dials (410 px, numerals not scaled down): on Railroad the 5 and 7 run into the seconds sub-dial; on
+  Calendar the day/month windows cover the 11 and 1 and the moon window covers the 6.
+- Settings > Display: "On while charging: On" and "Battery indicator: On" wrap to two lines in a one-line row.
+- Install page, "Change Wi-Fi later": the on-watch "Choose network" steps apply to stable 0.8.7 only. Remove them
+  when stable moves on.
 - Stable build warning `stage1_loop defined but not used` (old stable code) disappears when stable moves to 0.16.x.

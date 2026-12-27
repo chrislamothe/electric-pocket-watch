@@ -7,14 +7,19 @@
 #include "bsp/esp-bsp.h"
 #include "settings.h"
 #include "clock.h"
+#include "faces_fav.h"
 
 static const char *TAG = "faces";
 
+/* Add new faces at the end: the saved face and the saved favorites refer to positions in this list. */
 static const watch_face_t *const s_faces[] = {&face_roman, &face_arabic, &face_black, &face_calendar, &face_railroad, &face_railroad_night,
                                                   &face_railroad24, &face_railroad24_night};
 #define FACE_COUNT ((int)(sizeof(s_faces) / sizeof(s_faces[0])))
 
+_Static_assert(FACE_COUNT <= 31, "favorites are bits of a positive int32");
+
 static int s_index = 0;
+static uint32_t s_fav;                          /* favorite faces, faces_fav.h */
 static lv_obj_t *s_root = NULL;
 static lv_timer_t *s_timer = NULL;
 static time_t s_last_utc = -1;
@@ -225,13 +230,6 @@ static void build_current(void)
     }
 }
 
-static void select_face(int step)
-{
-    s_index = (s_index + step + FACE_COUNT) % FACE_COUNT;
-    build_current();
-    settings_set_int("face", s_index);
-}
-
 void faces_dial_geometry(int *size, int *x, int *y)
 {
     int w = lv_display_get_horizontal_resolution(NULL);
@@ -266,22 +264,48 @@ void faces_init(void)
     if (s_index < 0 || s_index >= FACE_COUNT) {
         s_index = 0;
     }
+    s_fav = (uint32_t)settings_get_int("face_fav", 0);
     batt_create();
     build_current();
     s_timer = lv_timer_create(timer_cb, 250, NULL);
 }
 
-static void step_locked(int step)
+void faces_next(void)
 {
     if (bsp_display_lock(500) != ESP_OK) {
         return;
     }
-    select_face(step);
+    int to = fav_next(s_fav, FACE_COUNT, s_index);
+    bool moved = to != s_index;
+    if (moved) {
+        s_index = to;
+        build_current();
+        settings_set_int("face", s_index);
+    }
     bsp_display_unlock();
+    if (!moved) {
+        faces_show_status("Only 1 favorite saved", 2000);   /* else PWR would seem dead */
+    }
 }
 
-void faces_next(void) { step_locked(1); }
-void faces_prev(void) { step_locked(-1); }
+/* ---------------------------------------------------------------- favorites */
+
+int faces_count(void)            { return FACE_COUNT; }
+int faces_current(void)          { return s_index; }
+const char *faces_title(int i)   { return s_faces[i]->title; }
+bool faces_is_favorite(int i)    { return fav_has(s_fav, FACE_COUNT, i); }
+int faces_favorite_count(void)   { return fav_count(s_fav, FACE_COUNT); }
+
+void faces_toggle_favorite(int i)
+{
+    if (i < 0 || i >= FACE_COUNT) {
+        return;
+    }
+    s_fav ^= 1u << i;
+    settings_set_int("face_fav", (int)s_fav);
+    ESP_LOGI(TAG, "face '%s' %s; %d favorite(s)", s_faces[i]->name, faces_is_favorite(i) ? "saved" : "removed",
+             faces_favorite_count());
+}
 
 void faces_set_active(bool active)
 {

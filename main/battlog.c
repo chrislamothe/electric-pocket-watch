@@ -267,11 +267,11 @@ static void system_dump(void)
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     printf("SYSTEM,battery,mv=%d,rest_mv=%d,gauge=%d,usb=%d,charge=%d,display_pct=%d\n", axp_battery_mv(),
            axp_rest_mv(), axp_gauge_percent(), axp_vbus_good(), (int)axp_charge_state(), axp_display_percent(NULL));
-    printf("SYSTEM,settings,auto_sync=%d,auto_cal=%d,open_wifi=%d,awake_s=%d,bright=%d,chg_on=%d,batt_ring=%d,face=%d\n",
+    printf("SYSTEM,settings,auto_sync=%d,auto_cal=%d,open_wifi=%d,awake_s=%d,bright=%d,chg_on=%d,batt_ring=%d,face=%d,face_fav=0x%X\n",
            settings_get_int("auto_sync", CLOCK_AUTO_SYNC_DEFAULT), settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT),
            settings_get_int("open_wifi", 1), settings_get_int("awake_s", CONFIG_WATCH_AWAKE_MS / 1000),
            settings_get_int("bright", CONFIG_WATCH_BRIGHTNESS), settings_get_int("chg_on", 1),
-           settings_get_int("batt_ring", 1), settings_get_int("face", 0));
+           settings_get_int("batt_ring", 1), settings_get_int("face", 0), (unsigned)settings_get_int("face_fav", 0));
     axp_dump();
     /* Devices answering on the shared I2C bus: what is fitted (and powered) on this board. */
     printf("SYSTEM,i2c");

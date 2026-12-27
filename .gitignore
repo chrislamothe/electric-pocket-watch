@@ -6,3 +6,4 @@ sdkconfig.old
 dependencies.*.lock
 build-*/
 tests/host/test_clock_model
+tests/host/test_faces_fav

@@ -254,6 +254,6 @@ static void update(const struct tm *now)
     set_hands(sec, min, hour);
 }
 
-const watch_face_t face_roman  = {.name = "roman",  .create = create_roman,  .update = update};
-const watch_face_t face_arabic = {.name = "arabic", .create = create_arabic, .update = update};
-const watch_face_t face_black  = {.name = "black",  .create = create_black,  .update = update};
+const watch_face_t face_roman  = {.name = "roman",  .title = "Roman",  .create = create_roman,  .update = update};
+const watch_face_t face_arabic = {.name = "arabic", .title = "Arabic", .create = create_arabic, .update = update};
+const watch_face_t face_black  = {.name = "black",  .title = "Black",  .create = create_black,  .update = update};

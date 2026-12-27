@@ -418,11 +418,13 @@ static void update(const struct tm *now)
 static lv_obj_t *create_day(lv_obj_t *parent, int theme)   { (void)theme; return create(parent, &DAY); }
 static lv_obj_t *create_night(lv_obj_t *parent, int theme) { (void)theme; return create(parent, &NIGHT); }
 
-const watch_face_t face_railroad       = {.name = "railroad",       .create = create_day,   .update = update};
-const watch_face_t face_railroad_night = {.name = "railroad-night", .create = create_night, .update = update};
+const watch_face_t face_railroad       = {.name = "railroad",       .title = "Railroad",       .create = create_day,   .update = update};
+const watch_face_t face_railroad_night = {.name = "railroad-night", .title = "Railroad night", .create = create_night, .update = update};
 
 static lv_obj_t *create_day24(lv_obj_t *parent, int theme)   { (void)theme; return create(parent, &DAY24); }
 static lv_obj_t *create_night24(lv_obj_t *parent, int theme) { (void)theme; return create(parent, &NIGHT24); }
 
-const watch_face_t face_railroad24       = {.name = "railroad-24",       .create = create_day24,   .update = update};
-const watch_face_t face_railroad24_night = {.name = "railroad-24-night", .create = create_night24, .update = update};
+const watch_face_t face_railroad24       = {.name = "railroad-24",       .title = "Railroad 24",
+                                            .create = create_day24,   .update = update};
+const watch_face_t face_railroad24_night = {.name = "railroad-24-night", .title = "Railroad 24 night",
+                                            .create = create_night24, .update = update};

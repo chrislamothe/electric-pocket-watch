@@ -7,7 +7,8 @@
  *   PWR double = open / close the menu
  *   BOOT short = close the menu, back to the watch face (a second BOOT turns the screen off)
  *
- *   Settings ─┬─ Wi-Fi ─────┬─ status block (radio, saved network, last sync) - live
+ *   Settings ─┬─ Favorite faces ── every face with a star: selecting a face saves or removes it
+ *             ├─ Wi-Fi ─────┬─ status block (radio, saved network, last sync) - live
  *             │             ├─ Set time now
  *             │             ├─ Open Wi-Fi: On/Off
  *             │             └─ Forget network
@@ -37,6 +38,7 @@
 #include "clock_rtc.h"
 #include "controller.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -67,7 +69,7 @@ static const char *TAG = "settings_ui";
 #define COL_GOOD    0x7FB069
 #define COL_BAD     0xD9734E
 
-typedef enum { PAGE_MAIN, PAGE_WIFI, PAGE_DISPLAY, PAGE_SYSTEM, PAGE_TIME, PAGE_SETTIME } page_t;
+typedef enum { PAGE_MAIN, PAGE_FACES, PAGE_WIFI, PAGE_DISPLAY, PAGE_SYSTEM, PAGE_TIME, PAGE_SETTIME } page_t;
 typedef enum { JOB_SYNC } job_type_t;
 
 typedef struct {
@@ -260,10 +262,13 @@ static lv_obj_t *button(lv_obj_t *parent, int h, lv_event_cb_t cb, void *user)
     lv_obj_set_style_bg_color(b, lv_color_hex(COL_ITEM), 0);
     lv_obj_set_style_bg_color(b, lv_color_hex(COL_ITEM_PR), LV_STATE_FOCUSED);
     lv_obj_set_style_bg_color(b, lv_color_hex(COL_ITEM_PR), LV_STATE_PRESSED);
-    lv_obj_set_style_border_color(b, lv_color_hex(COL_BRASS), LV_STATE_FOCUSED);
-    lv_obj_set_style_border_width(b, 3, LV_STATE_FOCUSED);
-    lv_obj_set_style_pad_hor(b, 22, 0);
-    lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
+    lv_obj_set_style_border_color(b, lv_color_hex(COL_BRASS), 0);
+    lv_obj_set_style_border_width(b, 3, 0);             /* always there, so the text stays put when highlighted */
+    lv_obj_set_style_border_opa(b, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_opa(b, LV_OPA_COVER, LV_STATE_FOCUSED);
+    lv_obj_set_style_pad_hor(b, 19, 0);
+    /* apply_focus() alone moves the highlight: a touch that only scrolls must not light a second item. */
+    lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLL_ON_FOCUS | LV_OBJ_FLAG_CLICK_FOCUSABLE);
     if (cb) {
         lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, user);
     }
@@ -296,8 +301,11 @@ static lv_obj_t *item2(lv_obj_t *parent, const char *title, const char *sub, uin
 }
 
 /* Title at the top, scrolling column in the middle, status line under it. */
-static void frame(const char *title, int list_h)
+static void frame(const char *title)
 {
+    /* The status line gets two lines of text at the bottom; the list ends above it. */
+    const int list_y = 88, status_y = lv_display_get_vertical_resolution(NULL) - 70;
+
     lv_obj_clean(s_panel);
     s_status = NULL;
     s_list = NULL;
@@ -310,22 +318,20 @@ static void frame(const char *title, int list_h)
     lv_obj_set_width(t, 300);
     lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 44);
 
-    if (list_h > 0) {
-        s_list = lv_obj_create(s_panel);
-        lv_obj_remove_style_all(s_list);
-        lv_obj_set_size(s_list, 320, list_h);
-        lv_obj_align(s_list, LV_ALIGN_TOP_MID, 0, 88);
-        lv_obj_set_flex_flow(s_list, LV_FLEX_FLOW_COLUMN);
-        lv_obj_set_style_pad_row(s_list, 10, 0);
-        lv_obj_set_scroll_dir(s_list, LV_DIR_VER);
-        lv_obj_set_scrollbar_mode(s_list, LV_SCROLLBAR_MODE_OFF);
-    }
+    s_list = lv_obj_create(s_panel);
+    lv_obj_remove_style_all(s_list);
+    lv_obj_set_size(s_list, 320, status_y - 6 - list_y);
+    lv_obj_align(s_list, LV_ALIGN_TOP_MID, 0, list_y);
+    lv_obj_set_flex_flow(s_list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(s_list, 10, 0);
+    lv_obj_set_scroll_dir(s_list, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(s_list, LV_SCROLLBAR_MODE_OFF);
 
     s_status = label(s_panel, s_note[0] ? s_note : HINT, &lv_font_montserrat_16, COL_DIM);
     s_note[0] = '\0';
     lv_obj_set_width(s_status, 260);
     lv_label_set_long_mode(s_status, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_align(s_status, LV_ALIGN_BOTTOM_MID, 0, -34);
+    lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, status_y);
 }
 
 /* ---------------------------------------------------------------- highlight */
@@ -438,6 +444,7 @@ static void on_close(lv_event_t *e)
 }
 
 static void on_to_main(lv_event_t *e)     { (void)e; go(PAGE_MAIN); }
+static void on_to_faces(lv_event_t *e)    { (void)e; go(PAGE_FACES); }
 static void on_to_wifi(lv_event_t *e)     { (void)e; go(PAGE_WIFI); }
 static void on_to_display(lv_event_t *e)  { (void)e; go(PAGE_DISPLAY); }
 static void on_to_system(lv_event_t *e)   { (void)e; s_reset_armed = s_off_armed = false; go(PAGE_SYSTEM); }
@@ -486,6 +493,32 @@ static void on_zero(lv_event_t *e)
     set_status("Seconds set to :00");
 }
 
+/* Favorite faces page, status line: what PWR does on the watch face now. */
+static void favorites_status(void)
+{
+    char txt[64];
+    int n = faces_favorite_count();
+    if (n == 0) {
+        snprintf(txt, sizeof(txt), "No favorites: PWR shows all %d", faces_count());
+    } else if (n == 1) {
+        snprintf(txt, sizeof(txt), "1 favorite: PWR stays on it");
+    } else {
+        snprintf(txt, sizeof(txt), "%d favorites: PWR shows these", n);
+    }
+    set_status(txt);
+}
+
+/* user data: face number. The row is updated in place, so the list keeps its scroll position. */
+static void on_favorite(lv_event_t *e)
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    faces_toggle_favorite(i);
+    lv_obj_invalidate(lv_event_get_current_target_obj(e));      /* redraws its star */
+    favorites_status();
+    s_focus = i;                                                /* the rows are the first buttons, in face order */
+    apply_focus();
+}
+
 static void on_restart(lv_event_t *e)
 {
     (void)e;
@@ -529,7 +562,7 @@ static void on_factory_reset(lv_event_t *e)
             lv_label_set_text(l, "Select again to erase");
         }
         lv_obj_set_style_bg_color(btn, lv_color_hex(0x5A2A1E), 0);
-        set_status("Erases Wi-Fi, display settings and face, then restarts");
+        set_status("Erases Wi-Fi, all settings and favorites, then restarts");
         return;
     }
     bsp_display_brightness_set(0);
@@ -606,9 +639,16 @@ static void on_awake(lv_event_t *e)
 
 static void build_main(void)
 {
-    frame("Settings", 320);
+    frame("Settings");
     char sum[64], txt[48];
     uint32_t c;
+    int fav = faces_favorite_count();
+    if (fav) {
+        snprintf(txt, sizeof(txt), "%d saved", fav);
+    } else {
+        snprintf(txt, sizeof(txt), "None saved");
+    }
+    item2(s_list, "Favorite faces", txt, COL_DIM, on_to_faces);
     wifi_summary(sum, sizeof(sum), &c);
     s_wifi_sub = item2(s_list, "Wi-Fi", sum, c, on_to_wifi);
     snprintf(txt, sizeof(txt), "Brightness %d%%", settings_get_int("bright", CONFIG_WATCH_BRIGHTNESS));
@@ -632,10 +672,76 @@ static void build_main(void)
     item(s_list, "Close", on_close, NULL);
 }
 
+#define STAR_D  30                                      /* star box; it and the text sit a little left of the */
+#define STAR_X  (-3)                                    /* other items' text so "Railroad 24 night" fits */
+#define TITLE_X (STAR_X + STAR_D + 8)
+
+/* Star, filled for a favorite and outlined otherwise. user data: face number. */
+static void star_draw_cb(lv_event_t *e)
+{
+    bool on = faces_is_favorite((int)(intptr_t)lv_event_get_user_data(e));
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a;
+    lv_obj_get_coords(lv_event_get_current_target_obj(e), &a);
+    float cx = (a.x1 + a.x2) / 2.0f, r = STAR_D / 2.0f - 2, cy = (a.y1 + a.y2) / 2.0f + r * 0.05f;
+    lv_point_precise_t p[10];                                   /* even: points of the star, odd: notches */
+    for (int k = 0; k < 10; k++) {
+        float t = k * (float)M_PI / 5.0f, q = k % 2 ? r * 0.45f : r;
+        p[k].x = (lv_value_precise_t)lroundf(cx + q * sinf(t));
+        p[k].y = (lv_value_precise_t)lroundf(cy - q * cosf(t));
+    }
+    if (on) {
+        lv_draw_triangle_dsc_t d;
+        lv_draw_triangle_dsc_init(&d);
+        d.color = lv_color_hex(COL_BRASS);
+        d.opa = LV_OPA_COVER;
+        for (int k = 0; k < 10; k += 2) {                       /* point to the two far notches: these overlap, */
+            d.p[0] = p[k];                                      /* so no seams show between them */
+            d.p[1] = p[(k + 3) % 10];
+            d.p[2] = p[(k + 7) % 10];
+            lv_draw_triangle(layer, &d);
+        }
+    }
+    lv_draw_line_dsc_t l;
+    lv_draw_line_dsc_init(&l);
+    l.color = lv_color_hex(on ? COL_BRASS : COL_DIM);
+    l.width = 2;
+    l.round_start = l.round_end = 1;
+    for (int k = 0; k < 10; k++) {
+        l.p1 = p[k];
+        l.p2 = p[(k + 1) % 10];
+        lv_draw_line(layer, &l);
+    }
+}
+
+static void build_faces(void)
+{
+    frame("Favorite faces");
+    s_focus = faces_current();                                  /* start on the face the watch is showing */
+    for (int i = 0; i < faces_count(); i++) {
+        bool now = i == faces_current();
+        lv_obj_t *b = button(s_list, now ? 74 : 58, on_favorite, (void *)(intptr_t)i);
+        lv_obj_t *star = lv_obj_create(b);
+        lv_obj_remove_style_all(star);
+        lv_obj_remove_flag(star, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_size(star, STAR_D, STAR_D);
+        lv_obj_align(star, LV_ALIGN_LEFT_MID, STAR_X, 0);
+        lv_obj_add_event_cb(star, star_draw_cb, LV_EVENT_DRAW_MAIN, (void *)(intptr_t)i);
+        lv_obj_t *t = label(b, faces_title(i), &lv_font_montserrat_28, COL_TEXT);
+        lv_obj_align(t, now ? LV_ALIGN_TOP_LEFT : LV_ALIGN_LEFT_MID, TITLE_X, now ? 8 : 0);
+        if (now) {
+            lv_obj_t *s = label(b, "Showing now", &lv_font_montserrat_16, COL_DIM);
+            lv_obj_align(s, LV_ALIGN_BOTTOM_LEFT, TITLE_X, -8);
+        }
+    }
+    item(s_list, "Back", on_to_main, NULL);
+    favorites_status();
+}
+
 static void build_wifi(void)
 {
     bool note = s_note[0] != '\0';
-    frame("Wi-Fi", 320);
+    frame("Wi-Fi");
     char buf[200];
     wifi_details(buf, sizeof(buf));
     s_wifi_info = label(s_list, buf, &lv_font_montserrat_16, COL_TEXT);
@@ -660,7 +766,7 @@ static void build_wifi(void)
 static void build_time(void)
 {
     bool note = s_note[0] != '\0';
-    frame("Time", 320);
+    frame("Time");
     char buf[400];
     clock_summary(buf, sizeof(buf));
     s_time_info = label(s_list, buf, &lv_font_montserrat_16, COL_TEXT);
@@ -684,7 +790,7 @@ static void build_time(void)
 
 static void build_settime(void)
 {
-    frame("Set by hand", 320);
+    frame("Set by hand");
     char buf[64];
     time_details(buf, sizeof(buf));
     s_time_info = label(s_list, buf, &lv_font_montserrat_28, COL_BRASS);
@@ -702,7 +808,7 @@ static void build_settime(void)
 
 static void build_display(void)
 {
-    frame("Display", 320);
+    frame("Display");
     char txt[32];
     snprintf(txt, sizeof(txt), "Brightness: %d%%", settings_get_int("bright", CONFIG_WATCH_BRIGHTNESS));
     item(s_list, txt, on_brightness, NULL);
@@ -722,7 +828,7 @@ static void build_display(void)
 
 static void build_system(void)
 {
-    frame("System", 320);
+    frame("System");
     char buf[768];
     int o = snprintf(buf, sizeof(buf), "%s %s (%s)\n", WATCH_NAME, WATCH_VERSION, BOARD_SHORT);
     battlog_summary(buf + o, sizeof(buf) - o);
@@ -758,6 +864,7 @@ static void build_cb(void *arg)
     s_page = page;
     switch (s_page) {
     case PAGE_MAIN:     build_main(); break;
+    case PAGE_FACES:    build_faces(); break;
     case PAGE_WIFI:     build_wifi(); break;
     case PAGE_DISPLAY:  build_display(); break;
     case PAGE_SYSTEM:   build_system(); break;

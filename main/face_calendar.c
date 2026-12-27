@@ -274,4 +274,4 @@ static void update(const struct tm *now)
     }
 }
 
-const watch_face_t face_calendar = {.name = "calendar", .create = create, .update = update};
+const watch_face_t face_calendar = {.name = "calendar", .title = "Calendar", .create = create, .update = update};
