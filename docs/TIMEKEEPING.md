@@ -598,3 +598,21 @@ In the last two cases the watch would have to correct the rate itself. That is n
 The learning loop as in 0.19.3 [simulated, `test_rtc_loop`]: a crystal that changes once now costs 0.21 s a day
 (it was 0.25), also when the chip lost its power at that moment; the other cases are unchanged. Battery changes that
 leave random registers behind: after each of six the watch was back at the right trim at once.
+
+## 0.20: time zones (2026-12-28)
+
+Until 0.19 the watch showed US Pacific time, through newlib's `TZ`. Now `main/tz.c` holds 58 cities in seven regions and
+27 fixed offsets, with the rules of the IANA time zone database 2026f, and works out the offset itself
+(`tz_offset_min`): the same code runs in the test, and no global setting has to change while a face is being drawn.
+
+- `tests/host/test_tz.c` compares every city with the database for every half hour until the end of 2037 and on both sides
+  of every change (`tz_expect.h`, written by `tools/tz_expect.py`) [verified].
+- It also compares with the database of the machine that runs it. A difference shows as a warning in CI, not as a
+  failure. When it does: change `main/tz.c`, `pip install -U tzdata`, `tools/tz_expect.py > tests/host/tz_expect.h`.
+- The choice is kept by IANA name (NVS `watch`/`tz`), so the list can change. The time itself stays UTC; a new zone only
+  changes what is shown.
+- Left out, with rules of their own: Cuba, Greenland, Gaza and the West Bank, Easter Island, Lord Howe, Norfolk, the
+  Chathams, Adak, Miquelon.
+
+Also in 0.20: when the history of 32 references is full, the oldest one shorter than 3 h makes room, not simply the
+oldest. On the 2.06 restarts had pushed out every check from before the battery change that could still be used.

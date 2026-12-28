@@ -6,6 +6,7 @@
 #include <time.h>
 #include "driver/i2c_master.h"
 #include "esp_err.h"
+#include "tz.h"
 
 /*
  * Clock service (v0.16): the watch's one authority for the time.
@@ -62,6 +63,10 @@ void clock_init(i2c_master_bus_handle_t bus);
 bool clock_utc_us(int64_t *out);
 /* Local broken-down time; when UNSET fills 10:10:00 and returns false. */
 bool clock_local(struct tm *out);
+/* Time zone (Settings > Time, kept in NVS). A new one shows at once; the time itself (UTC) stays what it was. */
+const tz_zone_t *clock_zone(void);
+void clock_set_zone(const tz_zone_t *z);
+void clock_local_at(const tz_zone_t *z, int64_t utc_s, struct tm *out);
 clock_quality_t clock_quality(void);
 clock_source_t clock_source(void);
 uint32_t clock_generation(void);        /* changes on every re-anchor */

@@ -53,6 +53,5 @@ Kept: crash-decode workflow (`.github/workflows/decode.yml`), the charger settin
 - `docs/TIMEKEEPING.md`: move the lab history (runs 1-6) to an appendix; keep the design and current results at the top.
 - 2.06 dials (410 px, numerals not scaled down): on Railroad the 5 and 7 and on Roman the VI run into the seconds
   sub-dial; on Calendar the day/month windows cover the 11 and 1 and the moon window covers the 6.
-- Settings > Display: "On while charging: On" and "Battery indicator: On" wrap to two lines in a one-line row.
 - Install page: the last sentence of "On the watch" is about stable 0.8.7. Remove it when stable moves on, with
   the `rebuild` case in `tools/stable.sh`.

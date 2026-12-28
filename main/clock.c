@@ -25,7 +25,6 @@
 
 static const char *TAG = "clock";
 
-#define TZ_DEFAULT          "PST8PDT,M3.2.0,M11.1.0"
 #define MIN_UTC_S           1704067200LL            /* 2024-01-01 */
 #define SEC_US              1000000LL
 #define HOUR_US             (3600LL * SEC_US)
@@ -56,6 +55,7 @@ static struct {
     clock_source_t src;
 } s_a;
 static volatile uint32_t s_gen;
+static const tz_zone_t *volatile s_zone;        /* NVS "tz"; an entry of the list in tz.c */
 static int64_t s_int_sleep_us;                  /* asleep since the last reference */
 static int64_t s_rem;                           /* correction remainder carry */
 static cm_cal_t s_cal;                          /* written by the service, read by the sleep path */
@@ -184,6 +184,33 @@ bool clock_utc_us(int64_t *out)
     return set;
 }
 
+const tz_zone_t *clock_zone(void)
+{
+    const tz_zone_t *z = s_zone;
+    return z ? z : tz_default();
+}
+
+void clock_set_zone(const tz_zone_t *z)
+{
+    settings_set_str("tz", z->id);
+    s_zone = z;
+    taskENTER_CRITICAL(&s_mux);
+    s_gen++;                                          /* the face draws again */
+    taskEXIT_CRITICAL(&s_mux);
+    int64_t u;
+    clock_utc_us(&u);
+    evlog_add("tz", "", tz_offset_min(z, u / SEC_US), 0);
+    ESP_LOGI(TAG, "time zone %s", z->id);
+}
+
+void clock_local_at(const tz_zone_t *z, int64_t utc_s, struct tm *out)
+{
+    int off = tz_offset_min(z, utc_s);
+    time_t t = (time_t)(utc_s + off * 60);
+    gmtime_r(&t, out);
+    out->tm_isdst = off != z->std_min;
+}
+
 bool clock_local(struct tm *out)
 {
     int64_t u;
@@ -195,8 +222,7 @@ bool clock_local(struct tm *out)
         out->tm_year = 126;
         return false;
     }
-    time_t s = (time_t)(u / SEC_US);
-    localtime_r(&s, out);
+    clock_local_at(clock_zone(), u / SEC_US, out);
     return true;
 }
 
@@ -429,10 +455,25 @@ static void store_init(void)
     }
 }
 
+/* Which record makes room for a new one: the oldest that is too short to say anything about the clock's rate, else
+ * the oldest. Every restart adds a short one, and in Dec 2026 they had pushed all useful checks out of a 2.06.
+ * The newest eight stay whatever they are, for the log. */
+static int hist_victim(void)
+{
+    for (int i = 0; i < HIST_N - 8; i++) {
+        const hist_t *h = &s_hist[i];
+        if (h->rtc_span_s < 3 * 3600 && h->obs.sleep_us + h->obs.awake_us < 3 * HOUR_US) {
+            return i;
+        }
+    }
+    return 0;
+}
+
 static void hist_add(const hist_t *h)
 {
     if (s_hist_n == HIST_N) {
-        memmove(&s_hist[0], &s_hist[1], sizeof(hist_t) * (HIST_N - 1));
+        int i = hist_victim();
+        memmove(&s_hist[i], &s_hist[i + 1], sizeof(hist_t) * (HIST_N - 1 - i));
         s_hist_n--;
     }
     s_hist[s_hist_n++] = *h;
@@ -657,7 +698,7 @@ static void take_reference(int64_t utc, int64_t m, int64_t unc, clock_source_t s
         h.obs.raw_err_us = elapsed - (utc - s_ref.utc);
         h.obs.ref_unc_us = s_ref.unc + unc;
         h.obs.fingerprint = s_fp;
-        if (!cm_plausible(&h.obs, s_cal.err_ppb)) {
+        if (!s_rtc && !cm_plausible(&h.obs, s_cal.err_ppb)) {
             ESP_LOGW(TAG, "%+.0f s in %.1f h is no clock error (time zone or setting changed): not counted",
                      h.obs.raw_err_us / 1e6, elapsed / 3.6e9);
             memset(&h.obs, 0, sizeof(h.obs));
@@ -851,9 +892,8 @@ static int64_t build_noon_utc(void)
     int d = 1, y = 2026;
     sscanf(__DATE__, "%3s %d %d", m, &d, &y);
     const char *p = strstr(mon, m);
-    struct tm t = {.tm_year = y - 1900, .tm_mon = p ? (int)(p - mon) / 3 : 0, .tm_mday = d, .tm_hour = 12,
-                   .tm_isdst = -1};
-    return (int64_t)mktime(&t) * SEC_US;
+    int64_t noon = tz_days(y, p ? (int)(p - mon) / 3 + 1 : 1, d) * 86400 + 12 * 3600;
+    return (noon - tz_offset_min(clock_zone(), noon) * 60) * SEC_US;
 }
 
 static void manual_shift(int64_t delta)
@@ -971,8 +1011,9 @@ void clock_init(i2c_master_bus_handle_t bus)
     s_q = xQueueCreate(8, sizeof(req_t));
     s_wake_done = xSemaphoreCreateBinary();
     s_net_done = xSemaphoreCreateBinary();
-    setenv("TZ", TZ_DEFAULT, 1);
-    tzset();
+    char zone[40];
+    s_zone = settings_get_str("tz", zone, sizeof(zone)) ? tz_find(zone) : NULL;
+    ESP_LOGI(TAG, "time zone %s%s", clock_zone()->id, s_zone ? "" : " (none picked)");
     fingerprint_init();
     store_init();
     ESP_LOGI(TAG, "sleep-clock calibration %+.1f ppm (sd %.1f ppm, %s, %s), %d references kept",

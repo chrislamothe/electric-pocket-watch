@@ -42,6 +42,7 @@ dials, screen off until you wake it, Wi-Fi only for setting the clock. Supported
 - **Time sync over Wi-Fi**: at power-on, once a day while the screen is off or the watch charges (more often on the first day,
   while the watch measures its own clock), and from Settings > Time > Sync now. It uses your saved
   network, or at power-on and by hand an open network if allowed. Wi-Fi is off the rest of the time.
+- **Time zones**: 58 cities with their clock changes, or a fixed UTC offset (Settings > Time > Time zone).
 - **Settings on the watch**: double-press PWR; touch an item, or press PWR to move the highlight
   and hold it to select. Favorite faces, live Wi-Fi status, brightness, screen-on time, battery indicator,
   restart and factory reset. The Wi-Fi network itself is saved from the install web page over USB.
@@ -129,7 +130,9 @@ Power off is in **Settings > System > Power off** (select twice).
   - **Forget network**
 - **Time**
   - Live status: where the time comes from, how accurate it is, the last check against network time.
-  - **Sync now**, **Set by hand** (day, hour, minute, then "Seconds :00 now" as another clock passes :00).
+  - **Sync now**
+  - **Time zone**: a region, then a city. Each city shows its time, so the right one is easy to tell.
+  - **Set by hand**: day, hour, minute, then "Seconds :00 now" as another clock passes :00.
   - **Daily sync** and **Auto-calibrate**: on by default. **Reset calibration**.
 - **Display**: brightness (20 / 40 / 60 / 80 / 100 %), screen-on time (5 / 10 / 20 / 30 s / always), on while
   charging (default on), battery indicator on/off.
@@ -155,7 +158,10 @@ within a few hundredths of a second.
   usually block the time servers; the watch reports that and moves on.
 - **Expected accuracy** between syncs: a few seconds on the 1.75C, under a second on the boards with
   a clock chip. [docs/TIMEKEEPING.md](docs/TIMEKEEPING.md) has the measurements.
-- **Time zone**: US Pacific with automatic DST. There is no setting for it yet.
+- **Time zone**: a new watch shows Los Angeles time until you pick another city. The choice stays through updates,
+  restarts and battery changes. Without Wi-Fi, pick the zone first and set the time by hand after that: a new zone
+  moves the time shown. The clock changes are built in (IANA time zone database 2026f), so a country that changes
+  its rules needs an update. Until then, and for the few places not in the list, use **UTC offset**.
 
 ## Building from source
 
@@ -258,7 +264,6 @@ docs/               timekeeping measurements and design, making a version stable
 - **Percentage**: with one curve for every battery (until 0.19.3) it was up to 30 points too high on the 1.75-B's
   battery and on a 500 mAh cell in the 2.06. The curve learned from one run was within 4 points on the next run
   of the same battery. A battery of another make is off like that until its first run from full to empty.
-- **Time zone**: US Pacific only.
 - **USB while asleep**: USB power cannot wake any of the boards. Since 0.19.5 a computer can: it resets the USB data
   lines when it sees the watch, and that wakes it. If no computer answers, the watch leaves the bus and comes back,
   up to four times. A charger does neither, so the watch looks for USB power once a minute (every 30 s on the 1.75C).

@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include "clock.h"
 #include "faces.h"
 
 #define COL_DIAL     0x000000
@@ -42,7 +43,7 @@ static int S, C, MOON_CY;
 static hand_t s_hour, s_min, s_sec, s_date;
 static lv_point_precise_t s_tick_pts[60][2];
 static lv_obj_t *s_day_lbl, *s_mon_lbl, *s_moon;
-static int s_last_yday = -1;
+static int s_last_day = -1;
 
 /* ---------------------------------------------------------------- drawing helpers */
 
@@ -190,7 +191,7 @@ static lv_obj_t *create(lv_obj_t *parent, int theme)
     faces_dial_geometry(&S, NULL, NULL);
     C = S / 2;
     MOON_CY = C + 64;
-    s_last_yday = -1;
+    s_last_day = -1;
 
     lv_obj_t *root = lv_obj_create(parent);
     lv_obj_remove_style_all(root);
@@ -264,13 +265,14 @@ static void update(const struct tm *now)
     place_hand(&s_min, min * 6.0f, -20, C * 0.66f);
     place_hand(&s_hour, hour * 30.0f, -16, C * 0.42f);
 
-    if (now->tm_yday != s_last_yday) {                  /* calendar parts change once a day */
-        s_last_yday = now->tm_yday;
+    int day = now->tm_year * 400 + now->tm_yday;        /* the year too: a watch that is not set shows a January 1 */
+    if (day != s_last_day) {                            /* calendar parts change once a day */
+        s_last_day = day;
         lv_label_set_text(s_day_lbl, DAY[now->tm_wday % 7]);
         lv_label_set_text(s_mon_lbl, MON[now->tm_mon % 12]);
         place_hand(&s_date, (now->tm_mday - 1) * (360.0f / 31.0f), 0, C - 38);
-        struct tm copy = *now;
-        draw_moon(moon_phase(mktime(&copy)));
+        int64_t utc;                                    /* not set: 0, nobody is looking at the moon then */
+        draw_moon(moon_phase(clock_utc_us(&utc) ? (time_t)(utc / 1000000) : 0));
     }
 }
 

@@ -8,7 +8,7 @@ on:
 
 jobs:
   host-tests:
-    # The parts without an ESP-IDF dependency: clock model, network time, favorite faces.
+    # The parts without an ESP-IDF dependency: clock model, time zones, network time, battery, USB, favorite faces.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

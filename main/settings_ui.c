@@ -14,6 +14,7 @@
  *             │             └─ Forget network
  *             ├─ Time ──────┬─ status block (source, accuracy, calibration, last check) - live
  *             │             ├─ Sync now
+ *             │             ├─ Time zone ── region ── city (its time is shown), or a fixed UTC offset
  *             │             ├─ Set by hand ── +-1 day / hour / minute, seconds to :00 now
  *             │             ├─ Daily sync: On/Off - saved network, screen off or charging
  *             │             ├─ Auto-calibrate: On/Off, Reset calibration (1.75C: sleep clock; RTC boards: RTC trim)
@@ -69,7 +70,7 @@ static const char *TAG = "settings_ui";
 #define COL_GOOD    0x7FB069
 #define COL_BAD     0xD9734E
 
-typedef enum { PAGE_MAIN, PAGE_FACES, PAGE_WIFI, PAGE_DISPLAY, PAGE_SYSTEM, PAGE_TIME, PAGE_SETTIME } page_t;
+typedef enum { PAGE_MAIN, PAGE_FACES, PAGE_WIFI, PAGE_DISPLAY, PAGE_SYSTEM, PAGE_TIME, PAGE_SETTIME, PAGE_REGIONS, PAGE_ZONES } page_t;
 typedef enum { JOB_SYNC } job_type_t;
 
 typedef struct {
@@ -95,6 +96,8 @@ static int s_focus;                 /* index of the highlighted button on this p
 static char s_note[64];             /* one-shot message for the next page build */
 static bool s_reset_armed;          /* factory reset needs a second activation */
 static bool s_off_armed;            /* power off needs a second activation */
+static int s_region;                /* the one PAGE_ZONES lists */
+static int s_zones_min;             /* minute shown there */
 
 static const int AWAKE_CHOICES[] = {5, 10, 20, 30, 0};   /* 0 = always on */
 static const int BRIGHT_CHOICES[] = {20, 40, 60, 80, 100};
@@ -121,13 +124,45 @@ static void forget_panel(void)
 
 /* ---------------------------------------------------------------- status text */
 
-static void fmt_clock(long long epoch, char *buf, size_t len)
+static void fmt_clock_at(const tz_zone_t *z, long long epoch, char *buf, size_t len)
 {
-    time_t t = (time_t)epoch;
     struct tm tm;
-    localtime_r(&t, &tm);
+    clock_local_at(z, epoch, &tm);
     int h = tm.tm_hour % 12;
     snprintf(buf, len, "%d:%02d %s", h ? h : 12, tm.tm_min, tm.tm_hour < 12 ? "AM" : "PM");
+}
+
+static void fmt_clock(long long epoch, char *buf, size_t len)
+{
+    fmt_clock_at(clock_zone(), epoch, buf, len);
+}
+
+/* "Los Angeles, UTC-8" */
+static void zone_text(char *buf, size_t len)
+{
+    const tz_zone_t *z = clock_zone();
+    int64_t utc;
+    clock_utc_us(&utc);
+    char off[16];
+    tz_offset_text(tz_offset_min(z, utc / 1000000), off, sizeof(off));
+    if (strcmp(off, z->name) == 0) {
+        snprintf(buf, len, "%s, %s", off, z->note);
+    } else {
+        snprintf(buf, len, "%s, %s", z->name, off);
+    }
+}
+
+/* Second line of a zone in the list: what a clock there shows now, so the right one is easy to tell. */
+static void zone_line(const tz_zone_t *z, char *buf, size_t len)
+{
+    int64_t utc;
+    char t[16];
+    if (clock_utc_us(&utc)) {
+        fmt_clock_at(z, utc / 1000000, t, sizeof(t));
+    } else {
+        tz_offset_text(z->std_min, t, sizeof(t));
+    }
+    snprintf(buf, len, "%s, %s", z->note, t);
 }
 
 /* One-line summary for the main menu. */
@@ -217,6 +252,16 @@ static void refresh_cb(lv_timer_t *t)
 {
     (void)t;
     char buf[400];
+    int64_t utc;
+    if (s_page == PAGE_ZONES && s_list && clock_utc_us(&utc) && (int)(utc / 60000000) != s_zones_min) {
+        s_zones_min = (int)(utc / 60000000);                    /* the times in the list move on */
+        int n;
+        const tz_zone_t *z = tz_region(s_region, &n);
+        for (int i = 0; i < n; i++) {                           /* the zones are the first rows, in order */
+            zone_line(&z[i], buf, sizeof(buf));
+            lv_label_set_text(lv_obj_get_child(lv_obj_get_child(s_list, i), 1), buf);
+        }
+    }
     if (s_time_info) {
         time_details(buf, sizeof(buf));
         lv_label_set_text(s_time_info, buf);
@@ -287,9 +332,9 @@ static lv_obj_t *item(lv_obj_t *parent, const char *txt, lv_event_cb_t cb, void 
 
 /* Two-line item: title plus a smaller coloured line; returns the second label. */
 static lv_obj_t *item2(lv_obj_t *parent, const char *title, const char *sub, uint32_t sub_color,
-                       lv_event_cb_t cb)
+                       lv_event_cb_t cb, void *user)
 {
-    lv_obj_t *b = button(parent, 74, cb, NULL);
+    lv_obj_t *b = button(parent, 74, cb, user);
     lv_obj_t *t = label(b, title, &lv_font_montserrat_28, COL_TEXT);
     lv_obj_set_width(t, lv_pct(100));
     lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 8);
@@ -298,6 +343,11 @@ static lv_obj_t *item2(lv_obj_t *parent, const char *title, const char *sub, uin
     lv_obj_set_width(s, lv_pct(100));
     lv_obj_align(s, LV_ALIGN_BOTTOM_MID, 0, -8);
     return s;
+}
+
+static void item_on_off(lv_obj_t *parent, const char *title, bool on, lv_event_cb_t cb)
+{
+    item2(parent, title, on ? "On" : "Off", COL_DIM, cb, NULL);
 }
 
 /* Title at the top, scrolling column in the middle, status line under it. */
@@ -451,6 +501,24 @@ static void on_to_system(lv_event_t *e)   { (void)e; s_reset_armed = s_off_armed
 static void on_to_time(lv_event_t *e)     { (void)e; go(PAGE_TIME); }
 
 static void on_to_settime(lv_event_t *e)  { (void)e; go(PAGE_SETTIME); }
+static void on_to_regions(lv_event_t *e)  { (void)e; go(PAGE_REGIONS); }
+
+/* user data: region number */
+static void on_region(lv_event_t *e)
+{
+    s_region = (int)(intptr_t)lv_event_get_user_data(e);
+    go(PAGE_ZONES);
+}
+
+/* user data: the zone */
+static void on_zone(lv_event_t *e)
+{
+    clock_set_zone(lv_event_get_user_data(e));
+    char txt[48];
+    zone_text(txt, sizeof(txt));
+    snprintf(s_note, sizeof(s_note), "Time zone: %s", txt);
+    go(PAGE_TIME);
+}
 
 static void on_auto_sync(lv_event_t *e)
 {
@@ -542,10 +610,10 @@ static void on_power_off(lv_event_t *e)
         s_off_armed = true;
         lv_obj_t *l = lv_obj_get_child(btn, 0);
         if (l) {
-            lv_label_set_text(l, "Select again to power off");
+            lv_label_set_text(l, "Select again");
         }
         lv_obj_set_style_bg_color(btn, lv_color_hex(0x5A2A1E), 0);
-        set_status("Press PWR to turn the watch on again");
+        set_status("Powers off. PWR turns the watch on again");
         return;
     }
     s_off_armed = false;
@@ -559,7 +627,7 @@ static void on_factory_reset(lv_event_t *e)
         s_reset_armed = true;
         lv_obj_t *l = lv_obj_get_child(btn, 0);
         if (l) {
-            lv_label_set_text(l, "Select again to erase");
+            lv_label_set_text(l, "Select again");
         }
         lv_obj_set_style_bg_color(btn, lv_color_hex(0x5A2A1E), 0);
         set_status("Erases Wi-Fi, all settings and favorites, then restarts");
@@ -648,27 +716,27 @@ static void build_main(void)
     } else {
         snprintf(txt, sizeof(txt), "None saved");
     }
-    item2(s_list, "Favorite faces", txt, COL_DIM, on_to_faces);
+    item2(s_list, "Favorite faces", txt, COL_DIM, on_to_faces, NULL);
     wifi_summary(sum, sizeof(sum), &c);
-    s_wifi_sub = item2(s_list, "Wi-Fi", sum, c, on_to_wifi);
+    s_wifi_sub = item2(s_list, "Wi-Fi", sum, c, on_to_wifi, NULL);
     snprintf(txt, sizeof(txt), "Brightness %d%%", settings_get_int("bright", CONFIG_WATCH_BRIGHTNESS));
     {
-        char tsum[48];
+        char tsum[64];
         bool known;
         int64_t unc = clock_uncertainty_us(&known);
         clock_quality_t q = clock_quality();
         if (q == CLOCK_UNSET) {
-            snprintf(tsum, sizeof(tsum), "Not set");
+            snprintf(tsum, sizeof(tsum), "%s, not set", clock_zone()->name);
         } else if (!known) {
-            snprintf(tsum, sizeof(tsum), "Accuracy unknown");
+            snprintf(tsum, sizeof(tsum), "%s, may be off", clock_zone()->name);
         } else {
-            snprintf(tsum, sizeof(tsum), "Within %.1f s", unc / 1e6);
+            snprintf(tsum, sizeof(tsum), "%s, within %.1f s", clock_zone()->name, unc / 1e6);
         }
-        item2(s_list, "Time", tsum, q == CLOCK_UNSET || clock_degraded() ? COL_BAD : COL_DIM, on_to_time);
+        item2(s_list, "Time", tsum, q == CLOCK_UNSET || clock_degraded() ? COL_BAD : COL_DIM, on_to_time, NULL);
     }
-    item2(s_list, "Display", txt, COL_DIM, on_to_display);
+    item2(s_list, "Display", txt, COL_DIM, on_to_display, NULL);
     snprintf(txt, sizeof(txt), "v%s", WATCH_VERSION);
-    item2(s_list, "System", txt, COL_DIM, on_to_system);
+    item2(s_list, "System", txt, COL_DIM, on_to_system, NULL);
     item(s_list, "Close", on_close, NULL);
 }
 
@@ -750,9 +818,7 @@ static void build_wifi(void)
     lv_obj_set_style_pad_ver(s_wifi_info, 4, 0);
 
     item(s_list, "Set time now", on_sync, NULL);
-    char txt[40];
-    snprintf(txt, sizeof(txt), "Use open Wi-Fi: %s", settings_get_int("open_wifi", 1) ? "On" : "Off");
-    item(s_list, txt, on_open_wifi, NULL);
+    item_on_off(s_list, "Use open Wi-Fi", settings_get_int("open_wifi", 1), on_open_wifi);
     char ssid[33];
     if (settings_get_str("ssid", ssid, sizeof(ssid))) {
         item(s_list, "Forget network", on_forget, NULL);
@@ -774,13 +840,13 @@ static void build_time(void)
     lv_label_set_long_mode(s_time_info, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_pad_ver(s_time_info, 4, 0);
     item(s_list, "Sync now", on_sync, NULL);
+    char txt[48];
+    zone_text(txt, sizeof(txt));
+    item2(s_list, "Time zone", txt, COL_DIM, on_to_regions, NULL);
     item(s_list, "Set by hand", on_to_settime, NULL);
-    char txt[40];
-    snprintf(txt, sizeof(txt), "Daily sync: %s", settings_get_int("auto_sync", CLOCK_AUTO_SYNC_DEFAULT) ? "On" : "Off");
-    item(s_list, txt, on_auto_sync, NULL);
+    item_on_off(s_list, "Daily sync", settings_get_int("auto_sync", CLOCK_AUTO_SYNC_DEFAULT), on_auto_sync);
     /* 1.75C: the sleep-clock calibration; RTC boards: the RTC trim (0.18) */
-    snprintf(txt, sizeof(txt), "Auto-calibrate: %s", settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT) ? "On" : "Off");
-    item(s_list, txt, on_auto_cal, NULL);
+    item_on_off(s_list, "Auto-calibrate", settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT), on_auto_cal);
     item(s_list, "Reset calibration", on_cal_reset, NULL);
     item(s_list, "Back", on_to_main, NULL);
     if (!note) {
@@ -806,23 +872,57 @@ static void build_settime(void)
     set_status("Select \"Seconds :00 now\" as a reference clock shows :00");
 }
 
+static void build_regions(void)
+{
+    frame("Time zone");
+    s_focus = clock_zone()->region;                             /* start where the watch is */
+    for (int r = 0; r < tz_region_count(); r++) {
+        if (r == clock_zone()->region) {
+            char txt[48];
+            zone_text(txt, sizeof(txt));
+            item2(s_list, tz_region_name(r), txt, COL_BRASS, on_region, (void *)(intptr_t)r);
+        } else {
+            item(s_list, tz_region_name(r), on_region, (void *)(intptr_t)r);
+        }
+    }
+    item(s_list, "Back", on_to_time, NULL);
+}
+
+static void build_zones(void)
+{
+    frame(tz_region_name(s_region));
+    int64_t utc;
+    s_zones_min = clock_utc_us(&utc) ? (int)(utc / 60000000) : 0;
+    int n;
+    const tz_zone_t *z = tz_region(s_region, &n);
+    for (int i = 0; i < n; i++) {
+        char txt[64];
+        zone_line(&z[i], txt, sizeof(txt));
+        bool now = &z[i] == clock_zone();
+        if (now) {
+            s_focus = i;
+        }
+        item2(s_list, z[i].name, txt, now ? COL_BRASS : COL_DIM, on_zone, (void *)&z[i]);
+    }
+    item(s_list, "Back", on_to_regions, NULL);
+    set_status("Pick the one with your time");
+}
+
 static void build_display(void)
 {
     frame("Display");
     char txt[32];
-    snprintf(txt, sizeof(txt), "Brightness: %d%%", settings_get_int("bright", CONFIG_WATCH_BRIGHTNESS));
-    item(s_list, txt, on_brightness, NULL);
+    snprintf(txt, sizeof(txt), "%d%%", settings_get_int("bright", CONFIG_WATCH_BRIGHTNESS));
+    item2(s_list, "Brightness", txt, COL_DIM, on_brightness, NULL);
     int awake = settings_get_int("awake_s", CONFIG_WATCH_AWAKE_MS / 1000);
     if (awake > 0) {
-        snprintf(txt, sizeof(txt), "Screen on: %d s", awake);
+        snprintf(txt, sizeof(txt), "%d s", awake);
     } else {
-        snprintf(txt, sizeof(txt), "Screen on: always");
+        snprintf(txt, sizeof(txt), "Always");
     }
-    item(s_list, txt, on_awake, NULL);
-    snprintf(txt, sizeof(txt), "On while charging: %s", settings_get_int("chg_on", 1) ? "On" : "Off");
-    item(s_list, txt, on_chg_on, NULL);
-    snprintf(txt, sizeof(txt), "Battery indicator: %s", settings_get_int("batt_ring", 1) ? "On" : "Off");
-    item(s_list, txt, on_batt_ring, NULL);
+    item2(s_list, "Screen on", txt, COL_DIM, on_awake, NULL);
+    item_on_off(s_list, "On while charging", settings_get_int("chg_on", 1), on_chg_on);
+    item_on_off(s_list, "Battery indicator", settings_get_int("batt_ring", 1), on_batt_ring);
     item(s_list, "Back", on_to_main, NULL);
 }
 
@@ -870,6 +970,8 @@ static void build_cb(void *arg)
     case PAGE_SYSTEM:   build_system(); break;
     case PAGE_TIME:     build_time(); break;
     case PAGE_SETTIME:  build_settime(); break;
+    case PAGE_REGIONS:  build_regions(); break;
+    case PAGE_ZONES:    build_zones(); break;
     }
     apply_focus();
 }

@@ -112,11 +112,11 @@ static bool put_to_sleep(void)
 static void touch_task(void *arg)
 {
     (void)arg;
-    int misses = 0, idle = 0;
+    int misses = 0, idle = 0, retries = 0;
     for (;;) {
         if (s_want && !s_awake) {
             reset_pulse();
-            misses = 0;
+            misses = retries = 0;
             s_need_sleep = false;
             s_awake = true;
             ESP_LOGI(TAG, "touch on");
@@ -160,7 +160,8 @@ static void touch_task(void *arg)
             evlog_add("touch_na", "", axp_battery_mv(), (int32_t)s_no_answer);
             ESP_LOGW(TAG, "touch controller not answering (battery %d mV); PWR still works the menu",
                      axp_battery_mv());
-            if (s_no_answer <= 2) {                     /* one more reset pulse, twice per boot at most */
+            if (retries < 3) {                          /* a reset pulse helps (2.06, Dec 2026), if anything does */
+                retries++;
                 reset_pulse();
                 misses = 0;
             }
