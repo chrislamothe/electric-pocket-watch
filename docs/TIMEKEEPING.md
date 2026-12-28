@@ -457,9 +457,12 @@ Wi-Fi at night [simulated]:
 | This unit against the default | 0.18 rule | 0.19 |
 |---|---|---|
 | +15 ppm | 5.7 s | 2.4 s |
-| +600 ppm | 51.7 s | 1.7-2.7 s |
+| +600 ppm | 51.7 s | 1.7-3.1 s |
 | -900 ppm | 77.5 s | 4.0 s |
-| -1500 ppm | - | 64 s (the first day away from Wi-Fi, before the first check), then seconds |
+
+A watch that leaves its Wi-Fi right after the first sync has nothing to learn from until it is back: half a
+day at -600 ppm is 25 s, at -1500 ppm 64 s, then seconds. The boards with a clock chip stayed within 2.4 s
+in the same runs (62 days, crystals at -23 and -36 ppm).
 
 Also fixed:
 - The daily sync ran only with the screen off. The screen stays on while charging, so a watch that charged

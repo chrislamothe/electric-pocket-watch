@@ -108,7 +108,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # deploy-pages only sees the first 10 artifacts of a run: fold the firmware into one first.
-      - uses: actions/upload-artifact/merge@v4
+      - uses: actions/upload-artifact/merge@v7
         with:
           name: firmware-all
           pattern: firmware-*
