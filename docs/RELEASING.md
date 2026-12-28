@@ -6,7 +6,7 @@ files that were tested.
 ## Before
 
 1. Install the test build on one watch of each board. Note the build id that the page shows
-   ("0.19.3 (build abc1234)"): the build run of that commit is the one to release.
+   ("0.19.4 (build abc1234)"): the build run of that commit is the one to release.
 2. On each watch: a Wi-Fi network saved that is in range every night, auto sync and auto-calibrate on.
 3. Wear them for a week without installing anything else.
 4. Send each watch's log (Settings > System > Send log over USB, "Copy all" on the page). It passes when:
@@ -22,7 +22,7 @@ files that were tested.
 Change the one line in `site/stable.txt` and push:
 
 ```
-v0.19.3 0.19.3 RUN_ID 175c 175 206
+v0.19.4 0.19.4 RUN_ID 175c 175 206
 ```
 
 that is: release tag, version, the build run that was tested, the boards that passed. The `stable` job

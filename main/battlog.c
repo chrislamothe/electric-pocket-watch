@@ -1,5 +1,5 @@
 #include "battlog.h"
-#include "battlog_run.h"
+#include "battery.h"
 #include "sdkconfig.h"
 #include "board.h"
 #include "bsp/esp-bsp.h"
@@ -28,7 +28,6 @@ static const char *TAG = "battlog";
 #define REC_SIZE     32
 #define SECTOR       4096
 #define VALID_EPOCH  1704067200u                /* 2024-01-01: anything earlier is an unset clock */
-#define FLAG_STATS   0x10                    /* reset/pon/poff hold interval sleep stats (v0.16.2) */
 static const uint8_t MAGIC[4] = {'P', 'W', 'B', 'L'};
 
 _Static_assert(sizeof(rec_t) == REC_SIZE, "record size");
@@ -55,12 +54,21 @@ static uint32_t s_slots, s_head, s_seq;         /* next slot to write, next sequ
 static uint16_t s_boot;
 static int64_t s_last_us = -PERIOD_US;
 static int64_t s_period_us = PERIOD_US;
-static bool s_last_empty;                       /* the previous run ended with an empty-battery shutdown */
+static rec_t s_before;                          /* last record of the previous boot */
+static bool s_have_before;
 
 bool battlog_last_run_ended_empty(void)
 {
-    return s_last_empty;
+    return s_have_before && s_before.why == WHY_EMPTY;
 }
+
+bool battlog_before_boot(rec_t *out)
+{
+    *out = s_before;
+    return s_have_before;
+}
+
+uint32_t battlog_seq(void) { return s_seq; }
 static uint16_t s_wakes[3];
 
 /* ---------------------------------------------------------------- storage */
@@ -87,11 +95,12 @@ void battlog_init(void)
             best_seq = r.seq;
             best_slot = i;
             s_boot = r.boot;
-            s_last_empty = r.why == WHY_EMPTY;
+            s_before = r;
         }
     }
     s_head = any ? (best_slot + 1) % s_slots : 0;
     s_seq = any ? best_seq + 1 : 0;
+    s_have_before = any;
     s_boot = any ? (uint16_t)(s_boot + 1) : 0;
     ESP_LOGI(TAG, "%lu slots, %s, boot #%u", (unsigned long)s_slots,
              any ? "resuming" : "empty", s_boot);
@@ -241,7 +250,7 @@ static void print_block(const char *text)
 
 static void system_dump(void)
 {
-    static char buf[768];
+    static char buf[1024];
     printf("SYSTEM,version,%s,%s,board=%s,uptime_s=%lld,reset=%d\n", WATCH_NAME, WATCH_VERSION, BOARD_SHORT,
            (long long)(esp_timer_get_time() / 1000000), (int)esp_reset_reason());
     printf("SYSTEM,heap,internal_free=%u,internal_min=%u,dma_largest=%u,psram_free=%u\n",
@@ -249,8 +258,9 @@ static void system_dump(void)
            (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-    printf("SYSTEM,battery,mv=%d,rest_mv=%d,gauge=%d,usb=%d,charge=%d,display_pct=%d\n", axp_battery_mv(),
-           axp_rest_mv(), axp_gauge_percent(), axp_vbus_good(), (int)axp_charge_state(), axp_display_percent(NULL));
+    printf("SYSTEM,battery,mv=%d,rest_mv=%d,gauge=%d,usb=%d,charge=%d,display_pct=%d,mah=%d\n", axp_battery_mv(),
+           axp_rest_mv(), axp_gauge_percent(), axp_vbus_good(), (int)axp_charge_state(), axp_display_percent(NULL),
+           battery_mah());
     printf("SYSTEM,settings,auto_sync=%d,auto_cal=%d,open_wifi=%d,awake_s=%d,bright=%d,chg_on=%d,batt_ring=%d,face=%d,face_fav=0x%X\n",
            settings_get_int("auto_sync", CLOCK_AUTO_SYNC_DEFAULT), settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT),
            settings_get_int("open_wifi", 1), settings_get_int("awake_s", CONFIG_WATCH_AWAKE_MS / 1000),
@@ -284,6 +294,7 @@ void battlog_dump(void)
     for_each(dump_one, NULL);
     printf("BATTLOG,end,shutdown_mv=%d,charge_target_mv=%d\n", axp_shutdown_mv(), axp_charge_target_mv());
     fflush(stdout);
+    battery_dump();
     clock_history_dump();
     crashlog_dump();
     evlog_dump();
@@ -317,6 +328,35 @@ int battlog_recent_mv(int32_t *out, int max)
 /* ---------------------------------------------------------------- summary (runs: battlog_run.h) */
 
 static void add_to_runs(const rec_t *r, void *ctx) { runs_add(ctx, r); }
+static void add_to_full_run(const rec_t *r, void *ctx) { full_run_add(ctx, r); }
+
+void battlog_full_run(full_run_t *out) { for_each(add_to_full_run, out); }
+
+typedef struct {
+    uint32_t first, last;
+    bm_point_t *p;
+    int n, max;
+    float used;
+    rec_t prev;
+} points_t;
+
+static void add_point(const rec_t *r, void *ctx)
+{
+    points_t *c = ctx;
+    if (r->seq < c->first || r->seq > c->last || c->n >= c->max) {
+        return;
+    }
+    int mv = run_point(c->n ? &c->prev : NULL, r, BM_SCREEN_FACTOR, &c->used);
+    c->p[c->n++] = (bm_point_t){.used = c->used, .mv = (int16_t)mv};
+    c->prev = *r;
+}
+
+int battlog_run_points(uint32_t first, uint32_t last, bm_point_t *p, int max)
+{
+    points_t c = {.first = first, .last = last, .p = p, .max = max};
+    for_each(add_point, &c);
+    return c.n;
+}
 
 static size_t describe(char *buf, size_t len, const char *what, const run_t *t)
 {
@@ -337,6 +377,7 @@ void battlog_summary(char *buf, size_t len)
         o += snprintf(buf + o, len - o, "Battery %d.%02d V at rest = %d%% (gauge %d%%)\n%s, %s\n", mv / 1000,
                       (mv % 1000) / 10, axp_mv_to_percent(mv), g, usb ? "USB power" : "on battery",
                       CHG[axp_charge_state() & 3]);
+        o += battery_summary(buf + o, o < len ? len - o : 0);
     } else {
         o += snprintf(buf + o, len - o, "No battery reading\n");
     }

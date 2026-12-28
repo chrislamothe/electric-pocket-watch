@@ -3,6 +3,8 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include "battery_model.h"
+#include "battlog_run.h"
 
 /*
  * Battery log in its own flash partition ("battlog", 64 KB = 2048 records of 32 bytes, about
@@ -34,3 +36,9 @@ void battlog_note_wake(battlog_wake_t w);
 void battlog_summary(char *buf, size_t len);      /* text for Settings > System */
 void battlog_dump(void);                          /* CSV over the serial console */
 int battlog_recent_mv(int32_t *out, int max);     /* most recent samples' mV, oldest first */
+bool battlog_before_boot(rec_t *out);             /* the last record of the previous boot; false if none */
+uint32_t battlog_seq(void);                       /* number the next record will have */
+/* The last run from full to empty on the attached battery, looking at records from out->from on. */
+void battlog_full_run(full_run_t *out);
+/* That run as points for bm_curve_from_run(); returns how many. */
+int battlog_run_points(uint32_t first, uint32_t last, bm_point_t *p, int max);

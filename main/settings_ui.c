@@ -829,7 +829,7 @@ static void build_display(void)
 static void build_system(void)
 {
     frame("System");
-    char buf[768];
+    static char buf[1024];                      /* LVGL task only */
     int o = snprintf(buf, sizeof(buf), "%s %s (%s)\n", WATCH_NAME, WATCH_VERSION, BOARD_SHORT);
     battlog_summary(buf + o, sizeof(buf) - o);
     o = (int)strlen(buf);

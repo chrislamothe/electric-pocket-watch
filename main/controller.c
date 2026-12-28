@@ -12,6 +12,7 @@
 #include "bsp/esp-bsp.h"
 #include "esp_lv_adapter.h"
 #include "axp.h"
+#include "battery.h"
 #include "battlog.h"
 #include "buttons.h"
 #include "faces.h"
@@ -349,6 +350,7 @@ static void run_screen_on(void)
             }
             bool was_usb = s_vbus;
             vbus_poll();
+            battery_poll(s_vbus);
             if (s_vbus != was_usb) {
                 evlog_add("usb", s_vbus ? "in" : "out", axp_battery_mv(), 0);
                 touch_activity();                    /* plugged or unplugged: restart the timer */
@@ -490,6 +492,7 @@ static void run_screen_off(void)
         bool w = wait_for_wake();
         clock_background();                          /* daily sync, if on */
         bool plugged = vbus_poll();
+        battery_poll(s_vbus);
         if (plugged) {
             usb_reannounce();                        /* plugged in during sleep: make the host retry */
         }

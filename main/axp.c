@@ -132,28 +132,47 @@ int axp_shutdown_mv(void)
     return rd(0x24, &v) ? 2600 + 100 * (v & 0x07) : -1;
 }
 
-/* Screen-off (light-load) voltage vs charge, measured on this watch's cell (v0.8.3 battery log,
- * 2026-11-09): a full always-on discharge at constant load gave charge vs time, and the screen-off
- * readings of an earlier run matched that curve 35 mV higher (AXP_SCREEN_SAG_MV) to within 2 mV.
- * 0 % is where the watch stopped under display load (3.29 V loaded). */
-int axp_mv_to_percent(int mv)
+bool axp_charger(axp_charger_t *out)
 {
-    static const int MV[]  = {3320, 3490, 3574, 3632, 3692, 3776, 3858, 3928, 4000, 4068, 4150};
-    static const int PCT[] = {   0,   10,   20,   30,   40,   50,   60,   70,   80,   90,  100};
-    const int n = sizeof(MV) / sizeof(MV[0]);
-    if (mv <= MV[0]) {
-        return 0;
+    uint8_t s0, s1;
+    if (!rd(AXP_REG_STATUS1, &s0) || !rd(0x01, &s1)) {
+        return false;
     }
-    if (mv >= MV[n - 1]) {
-        return 100;
-    }
-    for (int i = 1; i < n; i++) {
-        if (mv <= MV[i]) {
-            return PCT[i - 1] + (PCT[i] - PCT[i - 1]) * (mv - MV[i - 1]) / (MV[i] - MV[i - 1]);
-        }
-    }
-    return 100;
+    out->battery = (s0 & 0x08) != 0;
+    out->phase = (axp_phase_t)((s1 & 0x07) > AXP_PH_STOPPED ? AXP_PH_STOPPED : s1 & 0x07);
+    out->idle = s1 >> 5 == 0;
+    out->held = (s0 & 0x03) != 0 || (s1 & 0x08) != 0;       /* current limit, thermal regulation; VINDPM */
+    return true;
 }
+
+int axp_charge_current_ma(void)
+{
+    uint8_t v = 0;
+    if (!rd(0x62, &v)) {
+        return -1;
+    }
+    v &= 0x1F;
+    return v <= 8 ? 25 * v : 200 + 100 * (v - 8);
+}
+
+int axp_termination_ma(void)
+{
+    uint8_t v = 0;
+    return rd(0x63, &v) ? 25 * (v & 0x0F) : -1;
+}
+
+/* Screen-off (light-load) voltage against charge left: the board's own battery, or the curve that battery.c
+ * learned from the last full run. 0 % is where the watch switches itself off. */
+static bm_curve_t s_curves[2] = {BOARD_BATTERY_CURVE};
+static volatile int s_curve;
+
+void axp_set_curve(const bm_curve_t *c)         /* read by other tasks meanwhile: fill the spare one, then switch */
+{
+    s_curves[!s_curve] = *c;
+    s_curve = !s_curve;
+}
+
+int axp_mv_to_percent(int mv) { return bm_percent(&s_curves[s_curve], mv); }
 
 int axp_battery_percent(void)
 {

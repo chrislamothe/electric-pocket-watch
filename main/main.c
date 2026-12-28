@@ -18,6 +18,7 @@
 #include "bsp/esp-bsp.h"
 #include "board.h"
 #include "axp.h"
+#include "battery.h"
 #include "battlog.h"
 #include "evlog.h"
 #include "crashlog.h"
@@ -130,6 +131,7 @@ void app_main(void)
         battlog_init();
         battlog_sample("boot");
         controller_check_empty_at_boot();
+        battery_init();                         /* its size and percentage: from the log and the last charges */
     }
     buttons_init();
 

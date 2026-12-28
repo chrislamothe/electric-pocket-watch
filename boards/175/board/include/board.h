@@ -33,6 +33,9 @@
 #define BOARD_TOUCH_BOOT_MS   60
 #define BOARD_PIN_SPEAKER_PA  BSP_POWER_AMP_IO      /* GPIO46 */
 #define BOARD_PIN_MOTOR       -1
+/* Rest voltage of the battery at 0, 10 ... 100 %, until the watch has learned its own (main/battery.c):
+ * 1000 mAh cell of the 1.75-B, run of 2026-11-30 (147 h). */
+#define BOARD_BATTERY_CURVE   {{3382, 3607, 3768, 3840, 3872, 3891, 3992, 4041, 4050, 4078, 4148}}
 
 void board_init(i2c_master_bus_handle_t bus);
 bool board_pwr_down(void);

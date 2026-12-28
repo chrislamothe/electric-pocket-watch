@@ -2,12 +2,14 @@
 
 #include <stdbool.h>
 #include "driver/i2c_master.h"
+#include "battery_model.h"
 
 /*
  * AXP2101 PMIC (I2C 0x34). Its IRQ line does not reach an ESP32 GPIO on any supported board, so it is polled.
  * Register map per XPowersLib (XPowersAXP2101.hpp):
  *   0x00 STATUS1: bit5 VBUS good, bit3 battery present
- *   0x01 STATUS2: bits[7:5] 0 standby, 1 charging, 2 discharging
+ *   0x01 STATUS2: bits[7:5] 0 standby, 1 charging, 2 discharging; bit3 held back by the input voltage;
+ *        bits[2:0] phase of the charge (axp_phase_t)
  *   0x30 ADC channel enable: bit0 battery voltage
  *   0x34/0x35 battery voltage, 13 bits ((0x34 & 0x1F) << 8 | 0x35), mV
  *   0x64 charge target voltage: bits[2:0] 1=4.0 2=4.1 3=4.2 4=4.35 5=4.4 V
@@ -34,10 +36,24 @@ axp_charge_t axp_charge_state(void);
 int axp_charge_target_mv(void);      /* configured charge termination voltage, -1 if unknown */
 int axp_shutdown_mv(void);           /* VOFF: system powers off below this (0x24 bits[2:0], 2600 + 100*n) */
 
-/* Battery % used by the watch: from the measured voltage on a single-cell LiPo curve. The PMIC
- * gauge is only reported alongside, because its estimate depends on battery parameters that are
- * not known to match this cell. -1 when there is no battery. */
+/* Phase of the charge (0x01 bits[2:0], AXP2101 datasheet REG01H). */
+typedef enum { AXP_PH_TRICKLE, AXP_PH_PRE, AXP_PH_CC, AXP_PH_CV, AXP_PH_DONE, AXP_PH_STOPPED } axp_phase_t;
+typedef struct {
+    bool battery;                    /* battery present */
+    axp_phase_t phase;
+    bool idle;                       /* no current into or out of the battery */
+    bool held;                       /* less than the set current: input voltage or current limit, heat */
+} axp_charger_t;
+bool axp_charger(axp_charger_t *out);
+int axp_charge_current_ma(void);     /* set charge current (0x62), -1 on error */
+int axp_termination_ma(void);        /* current at which the charge ends (0x63), -1 on error */
+
+/* Battery % used by the watch: from the measured voltage, on the curve of the attached battery
+ * (battery.c; BOARD_BATTERY_CURVE until one is learned). The PMIC gauge is only reported alongside,
+ * because its estimate depends on battery parameters that are not known to match this cell.
+ * -1 when there is no battery. */
 int axp_battery_percent(void);
+void axp_set_curve(const bm_curve_t *c);
 
 /* "At rest" reading: taken while the display is dark (on wake before the screen lights, and by the
  * battery log while asleep). The AMOLED's current makes the cell voltage dip by an amount that

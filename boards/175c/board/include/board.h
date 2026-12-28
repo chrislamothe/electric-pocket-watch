@@ -24,6 +24,9 @@
 #define BOARD_TOUCH_BOOT_MS   60    /* after the reset pulse, before it takes commands */
 #define BOARD_PIN_SPEAKER_PA  BSP_POWER_AMP_IO      /* GPIO46 */
 #define BOARD_PIN_MOTOR       -1
+/* Rest voltage of the battery at 0, 10 ... 100 %, until the watch has learned its own (main/battery.c):
+ * 500 mAh cell the board comes with, run of 2026-11-29 (154 h). */
+#define BOARD_BATTERY_CURVE   {{3376, 3540, 3608, 3656, 3706, 3778, 3860, 3926, 3996, 4048, 4119}}
 
 /* After bsp_i2c_init(): board-specific setup (pins the board package does not configure). */
 void board_init(i2c_master_bus_handle_t bus);

@@ -31,6 +31,10 @@ dials, screen off until you wake it, Wi-Fi only for setting the clock. Supported
   segment and 11–12 the last, so a full battery lights all twelve. When only 12–1 and 1–2 are left
   (about 17 % or less) they turn red. While charging the segments are blue; a full green ring means
   charging is complete.
+- **Knows its battery**: the percentage follows the battery that is attached. The watch learns its voltage curve
+  from the last run from full to empty; until then it uses the curve of the battery the board comes with. A
+  full charge from below 20 % also measures what the battery really holds, and Settings > System then shows
+  "About 130 of 230 mAh left". Both start again when the battery is changed.
 - **Charging**: plugging in turns the screen on (within a minute if the watch was asleep), and it stays
   on while USB power is connected. After the normal screen-on time it dims to 20 %; a button press
   brightens it again (the first press of either button only brightens). BOOT turns it off as usual. Can be
@@ -126,7 +130,7 @@ Power off is in **Settings > System > Power off** (select twice).
   - **Daily sync** and **Auto-calibrate**: on by default. **Reset calibration**.
 - **Display**: brightness (20 / 40 / 60 / 80 / 100 %), screen-on time (5 / 10 / 20 / 30 s / always), on while
   charging (default on), battery indicator on/off.
-- **System**: version, battery, **Send log over USB**, **Power off** (select twice), **Restart**,
+- **System**: version, battery (charge left, size in mAh, this run and the last), **Send log over USB**, **Power off** (select twice), **Restart**,
   **Factory reset** (select twice).
 
 The Wi-Fi network is set from the install page over USB: **Connect watch → Change Wi-Fi**.
@@ -201,12 +205,14 @@ main/
   lowpower.c        panel deep standby and wake, sleep statistics
   touch.c           touch controller, awake only while Settings is open
   axp.c             AXP2101: battery, charger, power key, power off
+  battery.c         the attached battery: its size, measured while it charges, and its voltage curve
+  battery_model.c   the arithmetic of it, without hardware (tests/host)
   parked.c          powers down the unused accelerometer and audio chips
   splash.c          boot screen, "Battery empty" message
-  battlog.c         battery log in its own flash partition; evlog.c: recent events; crashlog.c: last crash
+  battlog.c         battery log in its own flash partition (battlog_run.h: runs in it); evlog.c: recent events; crashlog.c: last crash
   fonts/            Abril Fatface digits for the railroad dials (generated with lv_font_conv)
 site/               install page, manifest, and stable.txt: which version is the stable one
-tests/host/         clock model, network time and favorite faces tests, run on a PC: make -C tests/host
+tests/host/         clock, network time, battery and favorite faces tests, run on a PC: make -C tests/host
 tools/              CI: stable.sh, site.sh; wifi.py: command-line Improv client, for debugging
 docs/               timekeeping measurements and design, making a version stable, cleanup list
 ```
@@ -237,12 +243,17 @@ docs/               timekeeping measurements and design, making a version stable
 
 ## Status and known limits
 
-- **Battery**, measured with the screen off nearly all the time: the 1.75C (500 mAh) ran 6 days from full
-  to empty on 0.16; the 1.75-B (1000 mAh) used 31 % in 7.7 days on 0.17; the 2.06 ran 5.2 days on 0.17 with
-  a 500 mAh cell in place of its own 400 mAh one. With the screen always on, about 6 hours (1.75C). The
-  percentage comes from a voltage curve measured on the 1.75C's cell, so expect a few points of error on
-  the other boards. Below 3.35 V the watch shows "Battery empty" and powers itself off; USB or
-  PWR turns it on again.
+- **Battery**, from full to empty with the screen off nearly all the time: the 1.75C 6 days (its own 500 mAh cell,
+  0.16); the 2.06 5.5 days (a 500 mAh cell in place of its own, 0.18) and 2 days on its own; the 1.75-B 6 days on
+  0.16 and, since only BOOT wakes it (0.16.5), more than twice that: 3.93 V after 6.2 days instead of 2.7. With the
+  screen always on, about 6 hours (1.75C). Below 3.35 V the watch shows "Battery empty" and powers itself off;
+  USB or PWR turns it on again.
+- **What the batteries hold**: the AXP2101 cannot measure current, so the size comes from the time a charge takes at
+  the charger's set current, which is good to 20 %. By that measure the cell that comes with the 2.06, stamped
+  400 mAh, holds about 230 (five charges between 180 and 260); the 1.75C's, stamped 500, about 545.
+- **Percentage**: with one curve for every battery (until 0.19.3) it was up to 30 points too high on the 1.75-B's
+  battery and on a 500 mAh cell in the 2.06. The curve learned from one run was within 4 points on the next run
+  of the same battery. A battery of another make is off like that until its first run from full to empty.
 - **Time zone**: US Pacific only.
 - **USB while asleep**: no board can be woken by the cable. The watch looks for it once a minute (every
   30 s on the 1.75C); BOOT wakes it at once.

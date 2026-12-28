@@ -25,6 +25,9 @@
 #define BOARD_TOUCH_BOOT_MS   300   /* after the reset pulse, before it takes commands */
 #define BOARD_PIN_SPEAKER_PA  BSP_POWER_AMP_IO      /* GPIO46 */
 #define BOARD_PIN_MOTOR       18    /* MMBT3904 base: high = vibrate; kept low (main/parked.c) */
+/* Rest voltage of the battery at 0, 10 ... 100 %, until the watch has learned its own (main/battery.c):
+ * cell the board comes with, run of 2026-12-04 (48 h). */
+#define BOARD_BATTERY_CURVE   {{3371, 3538, 3607, 3651, 3691, 3727, 3778, 3856, 3949, 4038, 4121}}
 /* Charge current, AXP2101 REG62H code: 8 = 200 mA. The cell takes in at most ~230 mAh from empty to
  * full (it reaches "charged" within 65-69 min at 200 mA), so the factory 400 mA is ~1.7C; at 200 mA
  * a charge takes ~15 min longer because most of it is the constant-voltage finish. */
