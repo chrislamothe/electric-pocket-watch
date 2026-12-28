@@ -58,7 +58,6 @@ int axp_power_on_source(void);       /* raw 0x20, -1 on error */
 int axp_power_off_source(void);      /* raw 0x21, -1 on error */
 void axp_power_off(void);            /* PMIC turns every rail off; USB or the PWR key powers on again */
 
-/* Power-key press latched by the PMIC (for boards where PWR is not on a wake-capable GPIO). */
 void axp_irq_quiet(void);                   /* disable every PMIC interrupt source, clear status */
 
 /* PMIC die temperature in tenths of a degree C (coarse ambient proxy); INT16_MIN if unreadable. */

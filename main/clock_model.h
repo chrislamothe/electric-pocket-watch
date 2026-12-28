@@ -20,19 +20,24 @@
  *   CANDIDATE  - used for correction, accuracy not demonstrated on this configuration:
  *                the displayed uncertainty is unknown.
  *   QUALIFIED  - two consecutive reference intervals agreed with it within its stated bound.
- * The record is never changed by an online learner. With auto-calibration on (opt-in), a candidate
- * fitted from past reference intervals replaces it only when it predicts the newest interval, which
- * the fit did not see, better than the current record does.
+ * With auto-calibration on, every reference offers a candidate fitted from the last few intervals. It
+ * replaces the record only when it predicts the newest interval, which the fit did not see, better
+ * than the record does. The default is one watch's value and other chips differ by hundreds of ppm, so a
+ * new watch relies on this: clock.c syncs after 1, 2, 4... hours until a record is qualified.
  */
 
 #define CM_PPB                  1000000000LL
 #define CM_CAL_VERSION          1
 #define CM_MAX_ERR_PPB          100000000           /* |e| <= 10 %: anything larger is a fault */
 #define CM_AWAKE_PPB            20000               /* esp_timer on the 40 MHz crystal, awake: 20 ppm bound */
-#define CM_MIN_OBS_SLEEP_US     (2LL * 3600 * 1000000)   /* sleep in an interval before it can judge a record */
+#define CM_MIN_OBS_SLEEP_US     (30LL * 60 * 1000000)    /* sleep in an interval before it can judge a record */
+#define CM_MAX_OBS_NOISE_PPB    40000               /* ... and the references must place its rate this well */
+#define CM_MAX_OFF_PPB          5000000             /* further from the record than this is no clock error */
 #define CM_QUALIFY_PASSES       2
-#define CM_FIT_MAX_OBS          8                   /* newest intervals used for a candidate fit */
-#define CM_MIN_SD_PPB           10000               /* never claim better than 10 ppm */
+#define CM_FIT_MAX_OBS          4                   /* newest intervals used for a candidate fit: days, not weeks */
+#define CM_MIN_SD_PPB           10000               /* a stored record below this is not valid */
+#define CM_FIT_MIN_SD_PPB       25000               /* the rate moves this much from day to day (docs/TIMEKEEPING.md) */
+#define CM_FIT_ONE_SD_PPB       60000               /* fitted from a single interval */
 #define CM_MAX_SD_PPB           300000
 #define CM_DEGRADED_US          (60LL * 1000000)    /* shown as approximate above this uncertainty */
 
@@ -81,19 +86,26 @@ int64_t cm_elapsed_unc_us(int64_t elapsed_us);
 /* Raw error the record predicts for an interval: bridged sleep x e / (1 + e). */
 int64_t cm_predicted_err_us(const cm_obs_t *o, int32_t err_ppb);
 
-/* Does the interval agree with the record? SKIP when too little sleep or another configuration. */
+/* Could a sleep clock be this far off? False: a time zone change or a mistake by hand, not drift. */
+bool cm_plausible(const cm_obs_t *o, int32_t err_ppb);
+
+/* Does the interval agree with the record? SKIP when it cannot judge: too little sleep for its
+ * references, or another configuration. */
 cm_val_t cm_validate(const cm_cal_t *c, const cm_obs_t *o);
 
 /* Apply a validation result to the record's lifecycle; returns true if the record changed. */
 bool cm_cal_note(cm_cal_t *c, cm_val_t v);
 
 /* Sleep-weighted fit of e over usable intervals of configuration fp (newest CM_FIT_MAX_OBS of
- * obs[0..n), oldest first). Needs two. sd from their spread, bounded to [CM_MIN_SD_PPB, CM_MAX_SD_PPB]. */
+ * obs[0..n), oldest first). sd from their spread, bounded to [CM_FIT_MIN_SD_PPB, CM_MAX_SD_PPB];
+ * CM_FIT_ONE_SD_PPB when there is only one. */
 bool cm_fit(const cm_obs_t *obs, int n, uint32_t fp, int32_t *err_ppb, int32_t *sd_ppb);
 
 /* Held-out promotion: fit on obs[0..n-1), test on obs[n-1]. If the candidate predicts that interval
- * better than *cur, writes it to *out (CANDIDATE, FITTED; one pass credited if the held-out interval
- * is within its bound) and returns true. */
+ * better than *cur (and *cur misses it by more than the references could explain), writes a new record to
+ * *out and returns true. When the held-out interval is within the candidate's bound it then joins the
+ * fit and counts as one pass (a qualified *cur hands that on); otherwise the record is the candidate as
+ * tested. */
 bool cm_promote(const cm_cal_t *cur, const cm_obs_t *obs, int n, cm_cal_t *out);
 
 /* Shown as approximate? */
@@ -115,11 +127,11 @@ bool cm_degraded(bool unc_known, int64_t unc_us);
 #define CM_RTC_CODE_MAX        63
 #define CM_RTC_CODE_UNKNOWN    (-128)              /* register not read: interval not usable */
 #define CM_RTC_MIN_SPAN_S      (6LL * 3600)        /* shorter intervals: network noise dominates */
-#define CM_RTC_MIN_TOTAL_S     (24LL * 3600)
+#define CM_RTC_MIN_TOTAL_S     (12LL * 3600)
 #define CM_RTC_FIT_MAX         10                  /* newest usable intervals */
 #define CM_RTC_OUTLIER_PPB     15000               /* from the median: interrupted interval, not drift */
 #define CM_RTC_MAX_PPB         200000              /* larger is a fault, not a crystal */
-#define CM_RTC_UNTRIMMED_PPB   50000               /* rate bound before a fit */
+#define CM_RTC_UNTRIMMED_PPB   80000               /* rate bound before a fit: two units measured, -23 and -36 ppm */
 #define CM_RTC_MIN_BOUND_PPB   5000                /* never claim better than 5 ppm */
 
 typedef struct {

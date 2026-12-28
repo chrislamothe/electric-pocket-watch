@@ -10,7 +10,7 @@
  * The controller is asleep the rest of the time (its own deep-sleep command; a reset pulse wakes
  * it). The faces have no touch input. A small task owns the chip: it wakes it, polls it at 50 Hz
  * while active and puts it back to sleep. LVGL reads the latest point through a pointer input
- * device. If the chip does not answer, the menu still works with the BOOT button.
+ * device. If the chip does not answer, the menu still works with the PWR button.
  *
  * The chips are read directly over I2C (CST9217 on the 1.75 boards, FT3168 on the 2.06), with the
  * register layout of Waveshare's / Espressif's drivers, so nothing here can abort the firmware.

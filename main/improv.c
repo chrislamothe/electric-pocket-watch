@@ -166,6 +166,9 @@ static void improv_task(void *arg)
     uint8_t rx[64];
     while (1) {
         int n = usb_serial_jtag_read_bytes(rx, sizeof(rx), pdMS_TO_TICKS(1000));
+        if (n <= 0) {
+            have = 0;                                   /* a packet cut short must not swallow the next one */
+        }
         for (int i = 0; i < n; i++) {
             uint8_t b = rx[i];
             if (have < 6) {

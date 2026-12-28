@@ -184,7 +184,7 @@ static void tick(bool force)
     s_last_gen = gen;
     bool unset = !clock_local(&now);
     if (unset && !s_unset) {
-        s_unset = lv_label_create(lv_layer_top());
+        s_unset = lv_label_create(lv_screen_active());          /* under the Settings menu, over the face */
         lv_obj_set_style_text_font(s_unset, &lv_font_montserrat_20, 0);
         lv_obj_set_style_text_color(s_unset, lv_color_hex(0xE0A040), 0);
         lv_obj_set_style_bg_color(s_unset, lv_color_black(), 0);
@@ -192,8 +192,9 @@ static void tick(bool force)
         lv_obj_set_style_radius(s_unset, 10, 0);
         lv_obj_set_style_pad_hor(s_unset, 12, 0);
         lv_obj_set_style_pad_ver(s_unset, 6, 0);
-        lv_label_set_text(s_unset, "Time not set - hold BOOT to sync");
-        lv_obj_align(s_unset, LV_ALIGN_TOP_MID, 0, 70);
+        lv_obj_set_style_text_align(s_unset, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_text(s_unset, "Time not set\nPress PWR twice, then Time");
+        lv_obj_align(s_unset, LV_ALIGN_CENTER, 0, -70);
     } else if (!unset && s_unset) {
         lv_obj_delete(s_unset);
         s_unset = NULL;
@@ -204,10 +205,15 @@ static void tick(bool force)
     batt_refresh(force);
 }
 
+/* Runs right after each second begins, so the seconds hand moves on time, and at least every 250 ms in
+ * between to follow a clock that is stepped. */
 static void timer_cb(lv_timer_t *t)
 {
-    (void)t;
     tick(false);
+    int64_t utc_us = 0;
+    clock_utc_us(&utc_us);
+    int left_ms = 1000 - (int)(utc_us / 1000 % 1000) + 1;
+    lv_timer_set_period(t, left_ms < 250 ? left_ms : 250);
 }
 
 static lv_obj_t *s_status = NULL;
@@ -224,6 +230,9 @@ static void build_current(void)
     tick(true);
     if (s_seg[0]) {
         batt_raise();
+    }
+    if (s_unset) {
+        lv_obj_move_foreground(s_unset);
     }
     if (s_status) {
         lv_obj_move_foreground(s_status);

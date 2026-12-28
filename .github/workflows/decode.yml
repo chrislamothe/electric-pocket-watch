@@ -1,15 +1,17 @@
 name: decode backtrace
 
 # Turns a CRASH backtrace from a watch log into function names and source lines, using the ELF
-# that the given build run uploaded (elf-<board>). Run from the Actions tab or:
-#   gh workflow run decode.yml -f run_id=RUN_ID -f board=175 -f addrs="0x420e771a 0x420275c1"
+# that the given build run uploaded (elf-<board>, kept 90 days) or that a release holds (kept for good).
+# Run from the Actions tab or:
+#   gh workflow run decode.yml -f from=RUN_ID -f board=175 -f addrs="0x420e771a 0x420275c1"
+#   gh workflow run decode.yml -f from=v0.19.0 -f board=175 -f addrs="0x420e771a 0x420275c1"
 # The result is printed in the job log and the job summary.
 
 on:
   workflow_dispatch:
     inputs:
-      run_id:
-        description: Build run that produced the firmware (its ELF artifact is used)
+      from:
+        description: Build run ID, or release tag (v0.19.0)
         required: true
       board:
         description: Board (175c, 175, 206)
@@ -28,11 +30,20 @@ jobs:
     container: espressif/idf:v5.5.5
     steps:
       - uses: actions/download-artifact@v8
+        if: ${{ !startsWith(inputs.from, 'v') }}
         with:
           name: elf-${{ inputs.board }}
-          run-id: ${{ inputs.run_id }}
+          run-id: ${{ inputs.from }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: elf
+      - if: ${{ startsWith(inputs.from, 'v') }}
+        shell: bash
+        env:
+          FROM: ${{ inputs.from }}
+          BOARD: ${{ inputs.board }}
+        run: |
+          curl -fsSL --create-dirs -o elf/watch.elf \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$FROM/electric_pocket_watch-$BOARD.elf"
       - name: addr2line
         shell: bash
         env:

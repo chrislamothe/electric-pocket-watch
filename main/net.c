@@ -6,25 +6,27 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_netif.h"
-#include "esp_netif_sntp.h"
 #include "clock.h"
 #include "esp_wifi.h"
+#include "ntp.h"
 #include "settings.h"
 #include "evlog.h"
 
 static const char *TAG = "net";
 
-#define BIT_GOT_IP  BIT0
-#define BIT_FAILED  BIT1
+#define BIT_GOT_IP    BIT0
+#define BIT_FAILED    BIT1                  /* joining failed */
+#define BIT_NOT_FOUND BIT2                  /* no such network in range */
+#define BIT_CANCEL    BIT3                  /* the install page is waiting for the radio: end a sync early */
 #define CONNECT_TIMEOUT_MS 15000            /* association + DHCP; public networks can be slow */
 #define OPEN_MAX_TRIES     3
 #define MAX_SCAN           20
-#define NTP_TIMEOUT_MS     10000
 #define MAX_RETRIES        3
 
 static SemaphoreHandle_t s_lock;
@@ -34,6 +36,7 @@ static bool s_inited;                /* Wi-Fi driver + STA netif: only while a j
 static esp_netif_t *s_netif;
 static volatile bool s_want_connect;
 static int s_retries;
+static int s_absent_retries;         /* looking again for a network that was not found: one scan can miss it */
 static net_status_t s_st;
 
 static void record(net_result_t r, const char *ssid)
@@ -86,12 +89,15 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
             return;                                 /* our own disconnect/stop, or a stale event */
         }
         wifi_event_sta_disconnected_t *d = data;
-        ESP_LOGI(TAG, "disconnected, reason %d", d ? d->reason : -1);
-        evlog_add("wifi_dis", "", d ? d->reason : -1, 0);
-        if (s_retries++ < MAX_RETRIES) {
+        int why = d ? d->reason : -1;
+        bool absent = why == WIFI_REASON_NO_AP_FOUND || (why >= WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY &&
+                                                         why <= WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD);
+        ESP_LOGI(TAG, "disconnected, reason %d", why);
+        evlog_add("wifi_dis", "", why, 0);
+        if (s_retries++ < (absent ? s_absent_retries : MAX_RETRIES)) {
             esp_wifi_connect();
         } else {
-            xEventGroupSetBits(s_ev, BIT_FAILED);
+            xEventGroupSetBits(s_ev, absent ? BIT_NOT_FOUND : BIT_FAILED);
         }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         s_st.radio = NET_RADIO_CONNECTED;
@@ -141,6 +147,9 @@ static bool ensure_init(void)
     if (e == ESP_OK) {
         e = esp_wifi_set_storage(WIFI_STORAGE_RAM);
         if (e == ESP_OK) e = esp_wifi_set_mode(WIFI_MODE_STA);
+        /* No dozing between beacons: replies would wait at the access point and the time measured from them
+         * would be late. The radio is only on for a few seconds. */
+        if (e == ESP_OK) e = esp_wifi_set_ps(WIFI_PS_NONE);
         if (e != ESP_OK) {
             esp_wifi_deinit();
         }
@@ -172,16 +181,23 @@ static void wifi_release(void)
     log_dma("Wi-Fi unloaded");
 }
 
-static bool wifi_join(const char *ssid, const char *pass, int timeout_ms)
+typedef enum { JOIN_OK, JOIN_FAILED, JOIN_NOT_FOUND } join_t;
+
+/* The driver looks for the network itself, on every channel and by name, so hidden networks and weak
+ * ones among many others are found too; the strongest access point with that name is used. */
+static join_t wifi_join(const char *ssid, const char *pass, int timeout_ms)
 {
     if (!ensure_init()) {
-        return false;
+        return JOIN_FAILED;
     }
     wifi_config_t wc = {0};
-    strlcpy((char *)wc.sta.ssid, ssid, sizeof(wc.sta.ssid));
-    strlcpy((char *)wc.sta.password, pass, sizeof(wc.sta.password));
+    memcpy(wc.sta.ssid, ssid, strnlen(ssid, sizeof(wc.sta.ssid)));          /* 32 / 64 characters use the whole field */
+    memcpy(wc.sta.password, pass, strnlen(pass, sizeof(wc.sta.password)));
+    wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    wc.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
     esp_wifi_set_config(WIFI_IF_STA, &wc);
-    xEventGroupClearBits(s_ev, BIT_GOT_IP | BIT_FAILED);
+    xEventGroupClearBits(s_ev, BIT_GOT_IP | BIT_FAILED | BIT_NOT_FOUND);
     s_retries = 0;
     s_want_connect = true;
     ESP_LOGI(TAG, "connecting to '%s'", ssid);
@@ -189,13 +205,13 @@ static bool wifi_join(const char *ssid, const char *pass, int timeout_ms)
     strlcpy(s_st.radio_ssid, ssid, sizeof(s_st.radio_ssid));
     if (esp_wifi_start() != ESP_OK) {
         s_want_connect = false;
-        return false;
+        return JOIN_FAILED;
     }
-    EventBits_t bits = xEventGroupWaitBits(s_ev, BIT_GOT_IP | BIT_FAILED, pdFALSE, pdFALSE,
+    EventBits_t bits = xEventGroupWaitBits(s_ev, BIT_GOT_IP | BIT_FAILED | BIT_NOT_FOUND | BIT_CANCEL, pdFALSE, pdFALSE,
                                            pdMS_TO_TICKS(timeout_ms));
-    bool ok = (bits & BIT_GOT_IP) != 0;
-    ESP_LOGI(TAG, "connect %s", ok ? "ok" : "failed");
-    return ok;
+    join_t r = bits & BIT_GOT_IP ? JOIN_OK : bits & BIT_NOT_FOUND ? JOIN_NOT_FOUND : JOIN_FAILED;
+    ESP_LOGI(TAG, "connect %s", r == JOIN_OK ? "ok" : r == JOIN_NOT_FOUND ? "failed: not in range" : "failed");
+    return r;
 }
 
 static void radio_off(void)
@@ -210,29 +226,31 @@ static void radio_off(void)
     }
 }
 
-/* SNTP measures; the clock service decides. sntp_sync_time() is overridden in clock.c, so SNTP
- * never sets the system clock itself: the measurement is handed over and applied there (and saved
- * to the RTC, verified, on boards that have one). esp_netif_sntp_sync_wait() is not used: its
- * completion signal comes from the default hook that is replaced. */
+static bool cancelled(void) { return (xEventGroupGetBits(s_ev) & BIT_CANCEL) != 0; }
 
-static bool sync_ntp(void)
+/* ntp.c measures; the clock service applies the measurement (and saves it to the RTC, verified, on
+ * boards that have one). */
+static bool sync_ntp(bool (*stop)(void))
 {
-    clock_sntp_arm();
-    esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
-    if (esp_netif_sntp_init(&cfg) != ESP_OK) {
+    ntp_result_t t;
+    if (!ntp_measure(&t, stop)) {
         return false;
     }
-    bool ok = clock_sntp_wait_apply(NTP_TIMEOUT_MS);
-    esp_netif_sntp_deinit();
-    if (ok) {
-        ESP_LOGI(TAG, "SNTP sync ok");
-    } else {
-        ESP_LOGW(TAG, "SNTP sync failed or timed out");
-    }
-    return ok;
+    evlog_add("ntp", "ms", (int32_t)(t.delay_us / 1000), t.replies * 10 + t.agree);
+    return clock_apply_network(t.utc_us, t.mono_us, t.unc_us);
 }
 
 static int scan_locked(net_ap_t *out, int max);
+
+/* For the install page's requests: a sync that is running (at power-on it may be trying one open network
+ * after the other) stops at its next step instead of making the page wait. */
+static bool take_radio(void)
+{
+    xEventGroupSetBits(s_ev, BIT_CANCEL);
+    bool ok = xSemaphoreTake(s_lock, pdMS_TO_TICKS(30000)) == pdTRUE;
+    xEventGroupClearBits(s_ev, BIT_CANCEL);
+    return ok;
+}
 
 bool net_busy(void)
 {
@@ -246,9 +264,8 @@ void net_init(void)
 }
 
 /*
- * Scan first, then:
- *   1. the saved network, if it is in range (or the scan saw nothing, e.g. a hidden SSID);
- *   2. if that did not sync and "open_wifi" is on, the strongest open networks (up to 3).
+ *   1. the saved network;
+ *   2. if that did not sync and "open_wifi" is on, a scan and the strongest open networks (up to 3).
  * A captive-portal network joins fine but blocks NTP; it is reported as such and skipped.
  */
 net_result_t net_sync_time(void)
@@ -273,40 +290,32 @@ net_result_t net_sync_time_ex(bool may_use_open)
 
     int64_t t_start = esp_timer_get_time();
     evlog_add("wifi_go", "sync", have_saved, allow_open);
+    s_absent_retries = may_use_open ? 1 : 0;                /* the automatic sync tries again later anyway */
     static net_ap_t aps[MAX_SCAN];
-    int n = scan_locked(aps, MAX_SCAN);
-    evlog_add("wifi_scn", "", n, 0);
     net_result_t r = NET_NOT_FOUND;
     const char *used = "";
 
     if (have_saved) {
-        bool visible = (n == 0);
-        for (int i = 0; i < n && !visible; i++) {
-            visible = strcmp(aps[i].ssid, ssid) == 0;
-        }
-        if (visible) {
-            ESP_LOGI(TAG, "saved network '%s' in range", ssid);
+        join_t j = wifi_join(ssid, pass, CONNECT_TIMEOUT_MS);
+        if (j != JOIN_NOT_FOUND) {
             used = ssid;
-            r = NET_CONNECT_FAILED;
-            if (wifi_join(ssid, pass, CONNECT_TIMEOUT_MS)) {
-                r = sync_ntp() ? NET_OK : NET_NTP_FAILED;
-            }
-            radio_off();
-        } else {
-            ESP_LOGI(TAG, "saved network '%s' not in range", ssid);
+            r = j != JOIN_OK ? NET_CONNECT_FAILED : sync_ntp(cancelled) ? NET_OK : NET_NTP_FAILED;
         }
+        radio_off();
     }
 
-    if (r != NET_OK && allow_open) {
+    if (r != NET_OK && allow_open && !cancelled()) {
+        int n = scan_locked(aps, MAX_SCAN);
+        evlog_add("wifi_scn", "", n, 0);
         int tried = 0;
-        for (int i = 0; i < n && tried < OPEN_MAX_TRIES; i++) {
+        for (int i = 0; i < n && tried < OPEN_MAX_TRIES && !cancelled(); i++) {
             if (aps[i].secured || (have_saved && strcmp(aps[i].ssid, ssid) == 0)) {
                 continue;
             }
             tried++;
             ESP_LOGI(TAG, "trying open network '%s' (%d dBm)", aps[i].ssid, aps[i].rssi);
-            bool joined = wifi_join(aps[i].ssid, "", CONNECT_TIMEOUT_MS);
-            bool synced = joined && sync_ntp();
+            bool joined = wifi_join(aps[i].ssid, "", CONNECT_TIMEOUT_MS) == JOIN_OK;
+            bool synced = joined && sync_ntp(cancelled);
             radio_off();
             if (synced) {
                 r = NET_OK_OPEN;
@@ -325,27 +334,29 @@ net_result_t net_sync_time_ex(bool may_use_open)
             ESP_LOGI(TAG, "no open networks in range");
         }
     }
-    if (r == NET_NOT_FOUND && !have_saved && !allow_open) {
-        r = NET_NO_CREDENTIALS;
-    }
     wifi_release();
-    record(r, used);
+    if (cancelled() && r != NET_OK && r != NET_OK_OPEN) {
+        r = NET_BUSY;                                       /* given up for the install page: no result to show */
+    } else {
+        record(r, used);
+    }
     evlog_add("wifi_end", net_result_text(r), r, (int32_t)((esp_timer_get_time() - t_start) / 1000));
-    ESP_LOGI(TAG, "time sync result: %s", net_result_text(r));
+    ESP_LOGI(TAG, "time sync result: %s (stack left %u)", net_result_text(r), (unsigned)uxTaskGetStackHighWaterMark(NULL));
     xSemaphoreGive(s_lock);
     return r;
 }
 
 net_result_t net_provision(const char *ssid, const char *pass)
 {
-    if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(30000)) != pdTRUE) {
+    if (!take_radio()) {
         return NET_BUSY;
     }
     net_result_t r = NET_CONNECT_FAILED;
-    if (wifi_join(ssid, pass, CONNECT_TIMEOUT_MS)) {
+    s_absent_retries = 1;
+    if (wifi_join(ssid, pass, CONNECT_TIMEOUT_MS) == JOIN_OK) {
         settings_set_str("ssid", ssid);
         settings_set_str("pass", pass);
-        r = sync_ntp() ? NET_OK : NET_NTP_FAILED;
+        r = sync_ntp(NULL) ? NET_OK : NET_NTP_FAILED;
     }
     radio_off();
     wifi_release();
@@ -399,7 +410,7 @@ static int scan_locked(net_ap_t *out, int max)
 
 int net_scan(net_ap_t *out, int max)
 {
-    if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(30000)) != pdTRUE) {
+    if (!take_radio()) {
         return 0;
     }
     int count = scan_locked(out, max);

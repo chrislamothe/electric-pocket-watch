@@ -46,9 +46,10 @@ void net_forget(void);       /* erase the saved network */
 bool net_busy(void);     /* radio in use (sync, scan, provisioning): do not light-sleep */
 const char *net_result_text(net_result_t r);
 
-/* Sync the clock over SNTP. Scans first; joins the saved network if it is in range; otherwise
- * (or if that fails) and setting "open_wifi" (default on) allows it, the three strongest open
- * networks. Radio off afterwards. Blocks ~5-60 s depending on what is tried. */
+/* Sync the clock over the network. Joins the saved network; if it is out of range or fails, and
+ * setting "open_wifi" (default on) allows it, the three strongest open networks. Radio off afterwards.
+ * Blocks ~3-60 s depending on what is tried. NET_BUSY if the radio is in use, or if net_scan() or
+ * net_provision() asked for it meanwhile. */
 net_result_t net_sync_time(void);
 /* Same, with open networks allowed only if may_use_open (automatic syncs: saved network only). */
 net_result_t net_sync_time_ex(bool may_use_open);

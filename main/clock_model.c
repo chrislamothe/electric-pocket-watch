@@ -108,7 +108,14 @@ static int64_t bound_us(const cm_obs_t *o, int32_t sd_ppb)
 
 static bool usable(const cm_obs_t *o, uint32_t fp)
 {
-    return o->fingerprint == fp && o->sleep_us >= CM_MIN_OBS_SLEEP_US;
+    return o->fingerprint == fp && o->sleep_us >= CM_MIN_OBS_SLEEP_US &&
+           o->ref_unc_us <= o->sleep_us / (CM_PPB / CM_MAX_OBS_NOISE_PPB);
+}
+
+bool cm_plausible(const cm_obs_t *o, int32_t err_ppb)
+{
+    int64_t r = o->raw_err_us - cm_predicted_err_us(o, err_ppb);
+    return (r < 0 ? -r : r) <= o->sleep_us / (CM_PPB / CM_MAX_OFF_PPB) + o->ref_unc_us;
 }
 
 cm_val_t cm_validate(const cm_cal_t *c, const cm_obs_t *o)
@@ -158,7 +165,7 @@ bool cm_fit(const cm_obs_t *obs, int n, uint32_t fp, int32_t *err_ppb, int32_t *
         w += s;
         k++;
     }
-    if (k < 2 || w <= 0) {
+    if (k < 1 || w <= 0) {
         return false;
     }
     double mean = sum / w, var = 0;
@@ -177,8 +184,11 @@ bool cm_fit(const cm_obs_t *obs, int n, uint32_t fp, int32_t *err_ppb, int32_t *
     if (mean <= -CM_MAX_ERR_PPB || mean >= CM_MAX_ERR_PPB) {
         return false;
     }
-    if (sd < CM_MIN_SD_PPB) {
-        sd = CM_MIN_SD_PPB;
+    if (k < 2) {
+        sd = CM_FIT_ONE_SD_PPB;
+    }
+    if (sd < CM_FIT_MIN_SD_PPB) {
+        sd = CM_FIT_MIN_SD_PPB;
     }
     if (sd > CM_MAX_SD_PPB) {
         sd = CM_MAX_SD_PPB;
@@ -196,7 +206,7 @@ static int64_t abs_resid(const cm_obs_t *o, int32_t err_ppb)
 
 bool cm_promote(const cm_cal_t *cur, const cm_obs_t *obs, int n, cm_cal_t *out)
 {
-    if (n < 3 || !usable(&obs[n - 1], cur->fingerprint)) {
+    if (n < 2 || !usable(&obs[n - 1], cur->fingerprint)) {
         return false;
     }
     int32_t e, sd;
@@ -204,7 +214,8 @@ bool cm_promote(const cm_cal_t *cur, const cm_obs_t *obs, int n, cm_cal_t *out)
         return false;
     }
     const cm_obs_t *h = &obs[n - 1];
-    if (abs_resid(h, e) >= abs_resid(h, cur->err_ppb)) {
+    int64_t miss = abs_resid(h, cur->err_ppb);
+    if (miss <= h->ref_unc_us || abs_resid(h, e) >= miss) {
         return false;
     }
     cm_cal_t c = {
@@ -214,7 +225,12 @@ bool cm_promote(const cm_cal_t *cur, const cm_obs_t *obs, int n, cm_cal_t *out)
         .sd_ppb = sd,
         .source = CM_CAL_SRC_FITTED,
     };
-    c.passes = cm_validate(&c, h) == CM_VAL_PASS ? 1 : 0;
+    if (cm_validate(&c, h) == CM_VAL_PASS) {
+        bool q = cur->state == CM_CAL_QUALIFIED;    /* better than a record that has earned it */
+        c.passes = q ? CM_QUALIFY_PASSES : 1;
+        c.state = q ? CM_CAL_QUALIFIED : CM_CAL_CANDIDATE;
+        cm_fit(obs, n, cur->fingerprint, &c.err_ppb, &c.sd_ppb);
+    }
     cm_cal_seal(&c);
     *out = c;
     return true;

@@ -2,8 +2,8 @@
  * Electric Pocket Watch
  *
  * Boards: Waveshare ESP32-S3-Touch-AMOLED-1.75C, -1.75 / -1.75-B, -2.06 (boards/, selected at
- * build time with -D BOARD=...). The screen stays off until BOOT or PWR is pressed; the watch is
- * operated with those two buttons only (no touch, accelerometer or audio: main/parked.c).
+ * build time with -D BOARD=...). The screen stays off until BOOT is pressed. BOOT and PWR operate the
+ * watch, plus touch in the Settings menu; accelerometer and audio are off for good (main/parked.c).
  *
  * The bring-up/diagnostic firmware is commit 986ce41 (v0.0.8).
  */
@@ -81,6 +81,13 @@ static void boot_sync_task(void *arg)
     (void)arg;
     vTaskDelay(pdMS_TO_TICKS(3000));
     net_result_t r = net_sync_time();
+    /* NET_BUSY: the install page wanted the radio. Try again unless its Wi-Fi setup synced the clock. */
+    for (int i = 0; r == NET_BUSY && i < 10; i++) {
+        vTaskDelay(pdMS_TO_TICKS(30000));
+        net_status_t st;
+        net_get_status(&st);
+        r = st.last_sync ? NET_OK : net_sync_time();
+    }
     ESP_LOGI(TAG, "boot time sync: %s", net_result_text(r));
     vTaskDelete(NULL);
 }
@@ -101,8 +108,9 @@ void app_main(void)
     ESP_LOGI(TAG, "step: display start");
     lv_display_t *disp = display_start();
     if (!disp) {
-        ESP_LOGE(TAG, "display start failed");
-        return;
+        ESP_LOGE(TAG, "display start failed: restarting");
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        esp_restart();
     }
     display_dma_init(disp);                     /* before anything else takes internal RAM */
     splash_show();                              /* name, version, reset reason */
@@ -137,6 +145,6 @@ void app_main(void)
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 
-    xTaskCreate(boot_sync_task, "boot_sync", 6144, NULL, 3, NULL);
+    xTaskCreate(boot_sync_task, "boot_sync", 8192, NULL, 3, NULL);
     controller_run();
 }

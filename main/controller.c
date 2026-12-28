@@ -8,6 +8,7 @@
 #include "esp_log.h"
 #include "esp_sleep.h"
 #include "esp_system.h"
+#include "esp_task_wdt.h"
 #include "bsp/esp-bsp.h"
 #include "esp_lv_adapter.h"
 #include "axp.h"
@@ -32,7 +33,7 @@ static bool s_lvgl_paused = false;
 
 /* While charging (setting "chg_on", default on) the screen does not time out: after the normal
  * screen-on time it dims to CHARGE_DIM_PCT and stays on; a button press brings it back to full
- * brightness. Plugging in also turns the screen on. PWR still turns it off. */
+ * brightness. Plugging in also turns the screen on. BOOT still turns it off. */
 #define CHARGE_DIM_PCT 20
 static bool s_vbus;                  /* USB power, as last seen */
 static bool s_chg_on = true;         /* setting, re-read periodically while the screen is on */
@@ -57,6 +58,7 @@ static void power_off_empty(int rest_mv)
     axp_power_off();
     vTaskDelay(pdMS_TO_TICKS(1000));
     /* Still running: the PMIC ignored the command. Sleep until a button rather than drain further. */
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);      /* light sleep's timer would restart the watch */
 #if BOARD_PIN_PWR >= 0
     ESP_LOGE(TAG, "PMIC power-off failed; deep sleep until PWR");
     esp_sleep_enable_ext0_wakeup((gpio_num_t)BOARD_PIN_PWR, 1);
@@ -134,6 +136,13 @@ static void screen_on(const char *why)
              axp_vbus_good(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
     lowpower_off_end();
+    /* The LVGL worker rests while the screen is dark: a display lock that stays taken means it hung. */
+    if (bsp_display_lock(5000) != ESP_OK) {
+        evlog_add("lvstuck", why, 0, 0);
+        ESP_LOGE(TAG, "display lock stuck: restarting");
+        esp_restart();
+    }
+    bsp_display_unlock();
     lowpower_screen_on();                            /* panel out of deep standby, still dark */
     if (s_lvgl_paused) {
         esp_lv_adapter_resume();                     /* restart the LVGL worker and its tick */
@@ -174,7 +183,6 @@ static void screen_off(const char *why)
 
 /* ---------------------------------------------------------------- USB power */
 
-/* Returns true when USB power has just been connected. */
 /* USB plugged in while the chip was in light sleep: the host's first enumeration got no answer and
  * Windows reports "USB device not recognized" without retrying. Drop D+ for 150 ms (pull-up off,
  * pull-down on) so the host sees a fresh attach now that the chip is awake. */
@@ -187,6 +195,7 @@ static void usb_reannounce(void)
     evlog_add("usb_re", "", 0, 0);
 }
 
+/* Returns true when USB power has just been connected. */
 static bool vbus_poll(void)
 {
     bool usb = axp_vbus_good();
@@ -219,10 +228,10 @@ static void restore_from_dim(void)
 
 /* ---------------------------------------------------------------- power off (Settings) */
 
-/* Settings > System > Power off (0.16.5; until then a 3 s PWR hold). The PMIC is told to power off
- * (0x10 bit0, the same path as the empty-battery shutdown); PWR or USB turns it on again. The
- * board's own PMIC hold-to-power-off never worked on these watches. The request is raised from the
- * LVGL callback and carried out here, outside the display lock. */
+/* Settings > System > Power off. The PMIC is told to power off (0x10 bit0, the same path as the
+ * empty-battery shutdown); PWR or USB turns it on again. The request is raised from the LVGL callback
+ * and carried out here, outside the display lock. (Holding PWR for 6 s makes the PMIC cut the power
+ * without the firmware, a way out of any hang: see axp_configure_power_key().) */
 static volatile bool s_power_off_req;
 
 void controller_request_power_off(void)
@@ -254,6 +263,7 @@ static void run_screen_on(void)
 {
     uint32_t n = 0;
     while (s_screen_on) {
+        esp_task_wdt_reset();
         if (s_power_off_req) {
             power_off_now();
         }
@@ -397,8 +407,13 @@ static void wait_buttons_released(int max_ms)
     }
 }
 
-/* Light sleep until BOOT (low), the battery-log sample, or the clock (1.75C sleep cap, daily
- * sync). While USB power is present the watch only idles, so the serial log survives, unless
+/* USB power cannot wake the chip on any board (the PMIC's interrupt goes nowhere): this is how long a
+ * plugged-in cable may go unnoticed. About 0.05 mAh a day; until 0.19 the 1.75 and 2.06 looked only at
+ * battery-log samples, 15 min apart. */
+#define USB_LOOK_US 60000000ULL
+
+/* Light sleep until BOOT (low), the battery-log sample, the look for USB power, or the clock (1.75C
+ * sleep cap, daily sync). While USB power is present the watch only idles, so the serial log survives, unless
  * CONFIG_WATCH_SLEEP_ON_USB is set. Returns true when BOOT is pressed. */
 static bool wait_for_wake(void)
 {
@@ -419,6 +434,9 @@ static bool wait_for_wake(void)
         uint64_t time_us = clock_us_until_due();                /* 1.75C sleep cap, scheduled sync */
         if (time_us < wake_us) {
             wake_us = time_us < 1000 ? 1000 : time_us;
+        }
+        if (wake_us > USB_LOOK_US) {
+            wake_us = USB_LOOK_US;
         }
         if (s_ignore_boot && wake_us > 1000000) {
             wake_us = 1000000;                                  /* look for the stuck button's release */
@@ -455,6 +473,7 @@ static void run_screen_off(void)
         ESP_LOGW(TAG, "BOOT reads pressed 3 s after screen off: ignored until released");
     }
     while (!s_screen_on) {
+        esp_task_wdt_reset();
         bool w = wait_for_wake();
         clock_background();                          /* daily sync, if on: only with the screen off */
         bool plugged = vbus_poll();
@@ -478,6 +497,11 @@ static void run_screen_off(void)
 
 void controller_run(void)
 {
+    /* The idle tasks catch code that spins; this catches a main loop that is blocked for good. */
+    esp_err_t e = esp_task_wdt_add(NULL);
+    if (e != ESP_OK) {
+        ESP_LOGW(TAG, "main loop not watched: %s", esp_err_to_name(e));
+    }
     s_vbus = axp_vbus_good();
     screen_on("boot");
     while (1) {

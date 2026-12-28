@@ -31,24 +31,26 @@ dials, screen off until you wake it, Wi-Fi only for setting the clock. Supported
   segment and 11–12 the last, so a full battery lights all twelve. When only 12–1 and 1–2 are left
   (about 17 % or less) they turn red. While charging the segments are blue; a full green ring means
   charging is complete.
-- **Charging**: plugging in turns the screen on, and it stays on while USB power is connected. After
-  the normal screen-on time it dims to 20 %; a button press brightens it again (the first
-  press of either button only brightens). BOOT turns it off as usual. Can be turned off in Display settings.
-- **Time sync over Wi-Fi**: the watch syncs once at power-on, automatically while the screen is off
-  (daily on the 1.75C, weekly on the clock-chip boards), and from Settings > Time > Sync now. It uses your saved
-  network, or an open network if allowed. Wi-Fi is off the rest of the time.
+- **Charging**: plugging in turns the screen on (within a minute if the watch was asleep), and it stays
+  on while USB power is connected. After the normal screen-on time it dims to 20 %; a button press
+  brightens it again (the first press of either button only brightens). BOOT turns it off as usual. Can be
+  turned off in Display settings.
+- **Time sync over Wi-Fi**: at power-on, once a day while the screen is off (more often on the first day,
+  while the watch measures its own clock), and from Settings > Time > Sync now. It uses your saved
+  network, or at power-on and by hand an open network if allowed. Wi-Fi is off the rest of the time.
 - **Settings on the watch**: double-press PWR; touch an item, or press PWR to move the highlight
   and hold it to select. Favorite faces, live Wi-Fi status, brightness, screen-on time, battery indicator,
   restart and factory reset. The Wi-Fi network itself is saved from the install web page over USB.
-- **Recovers from hangs**: a watchdog reboots the watch if the firmware ever locks up.
+- **Recovers from hangs**: a watchdog reboots the watch if the firmware ever locks up. Holding PWR for
+  about 7 seconds cuts the power without the firmware's help.
 
 ## Hardware
 
 | Board (build ID) | Display | Touch | Clock chip | Status |
 |---|---|---|---|---|
 | ESP32-S3-Touch-AMOLED-1.75C (`175c`) | 1.75" 466×466 round, CO5300 | CST9217 | none | Tested on hardware |
-| ESP32-S3-Touch-AMOLED-1.75 / 1.75-B / 1.75-G (`175`) | 1.75" 466×466 round, CO5300 | CST9217 | PCF85063 | Built from Waveshare's schematic and board package; not yet tested on hardware |
-| ESP32-S3-Touch-AMOLED-2.06 (`206`) | 2.06" 410×502 rectangle, CO5300 | FT3168 | PCF85063 | Built from Waveshare's schematic and factory firmware; not yet tested on hardware |
+| ESP32-S3-Touch-AMOLED-1.75 / 1.75-B / 1.75-G (`175`) | 1.75" 466×466 round, CO5300 | CST9217 | PCF85063 | Tested on hardware (1.75-B) |
+| ESP32-S3-Touch-AMOLED-2.06 (`206`) | 2.06" 410×502 rectangle, CO5300 | FT3168 | PCF85063 | Tested on hardware |
 
 All three: ESP32-S3R8 (8 MB octal PSRAM; the firmware uses 16 MB of flash), AXP2101 PMIC
 (battery voltage, USB detect, software power-off), QMI8658 IMU (not used; powered down).
@@ -62,10 +64,8 @@ Board differences the firmware handles (details in [boards/README.md](boards/REA
 - **PWR button**: GPIO3 on the 1.75C, GPIO10 on the 2.06, but on the 1.75 / 1.75-B only through
   the TCA9554 I/O expander, whose interrupt is not wired to the ESP32. Since 0.16.5 PWR is not a
   wake source on any board (only BOOT wakes), so it is read only while the screen is on.
-- **IMU interrupt**: GPIO21 everywhere, but it carries INT2 on the 1.75 / 1.75-B (INT1 goes to
-  the expander), so wake-on-motion is routed to INT2 there.
 - **Clock chip**: the 1.75 / 1.75-B and 2.06 have a PCF85063 on the AXP2101's always-on RTC
-  supply. The watch sets the system clock from it at power-on and writes it after every time sync,
+  supply. The watch reads it at power-on and at every screen wake, and writes it after every time sync,
   so they keep the time while powered off.
 - **2.06 board package**: Waveshare's registry package (v2.0.0) uses a different LVGL layer with an
   incompatible lock signature and registers the QSPI panel as an RGB panel. The 2.06 uses a local
@@ -77,8 +77,8 @@ Board differences the firmware handles (details in [boards/README.md](boards/REA
 ### From the browser (recommended)
 
 1. Open <https://chrislamothe.github.io/electric-pocket-watch/> in Chrome or Edge on a computer.
-2. Plug the watch in with a USB-C **data** cable and click the button for **your board**. Pick
-   the port that shows as *USB JTAG/serial debug unit*.
+2. Plug the watch in with a USB-C **data** cable, press BOOT to wake it and click the button for **your
+   board**. Pick the port that shows as *USB JTAG/serial debug unit*.
 3. Choose **Install**. When it finishes, the page asks for your Wi-Fi network and password. The
    watch joins once, sets its clock and turns Wi-Fi off again.
 
@@ -87,12 +87,12 @@ the device, that clears them. Browser USB access isn't available on iOS or Andro
 
 ### From the command line
 
-Each CI run publishes one artifact per board, `firmware-<id>` (`175c`, `175`, `206`), holding a
-merged image flashed at offset 0. This also erases the saved settings and Wi-Fi.
+The page also holds one merged image per board (`175c`, `175`, `206`), flashed at offset 0. This also
+erases the saved settings and Wi-Fi.
 
 ```sh
-gh run download <run-id> -R chrislamothe/electric-pocket-watch -n firmware-206 -D fw
-esptool.py --chip esp32s3 -p COM3 -b 460800 write_flash 0x0 fw/firmware-206.bin
+curl -LO https://chrislamothe.github.io/electric-pocket-watch/firmware-206.bin
+esptool.py --chip esp32s3 -p COM3 -b 460800 write_flash 0x0 firmware-206.bin
 ```
 
 ## Using the watch
@@ -107,6 +107,7 @@ esptool.py --chip esp32s3 -p COM3 -b 460800 write_flash 0x0 fw/firmware-206.bin
 | In Settings: **PWR** press / hold | Highlight the next item / select it |
 | **PWR** press (screen off) | Nothing: only BOOT wakes the watch |
 | Powered off: **PWR** press or USB | Power on |
+| **PWR** held for about 7 seconds | Power cut by the hardware, if the watch ever freezes |
 
 Power off is in **Settings > System > Power off** (select twice).
 
@@ -119,6 +120,10 @@ Power off is in **Settings > System > Power off** (select twice).
   - **Set time now**
   - **Use open Wi-Fi**: on by default.
   - **Forget network**
+- **Time**
+  - Live status: where the time comes from, how accurate it is, the last check against network time.
+  - **Sync now**, **Set by hand** (day, hour, minute, then "Seconds :00 now" as another clock passes :00).
+  - **Daily sync** and **Auto-calibrate**: on by default. **Reset calibration**.
 - **Display**: brightness (20 / 40 / 60 / 80 / 100 %), screen-on time (5 / 10 / 20 / 30 s / always), on while
   charging (default on), battery indicator on/off.
 - **System**: version, battery, **Send log over USB**, **Power off** (select twice), **Restart**,
@@ -128,13 +133,21 @@ The Wi-Fi network is set from the install page over USB: **Connect watch → Cha
 
 ### Time
 
-The 1.75C has no RTC chip, so its clock is lost on power-off; the 1.75 / 1.75-B and 2.06 keep
-time in their PCF85063 (see Hardware). The watch syncs from `pool.ntp.org` about 3 s after
-power-on, automatically while the screen is off, and whenever you use **Sync now** or **Set time now**.
-A sync scans first and joins the saved network if it's in range. If that network isn't available,
-the watch tries up to three open networks, if allowed. Networks with a login page (hotels, cafés)
-usually block the time server; the watch reports that and moves on. Time zone: US Pacific with
-automatic DST.
+The 1.75C has no clock chip, so its time is lost on power-off; the 1.75 / 1.75-B and 2.06 keep
+time in their PCF85063 (see Hardware). Four servers of `pool.ntp.org` are asked, the round trip is
+measured and taken out, and answers that contradict each other are refused. That should place the time
+within a few hundredths of a second.
+
+- **When**: about 3 s after power-on, once a day while the screen is off, and with **Sync now**.
+- **Learning**: every sync shows how far the watch had drifted, and it corrects for that from then on.
+  A new watch syncs after 1, 2, 4... hours at first (6 hours on the boards with a clock chip) until it
+  knows its own rate. Setting the time by hand teaches it too, more slowly.
+- **Networks**: the saved one, also if it is hidden. Without it, power-on and **Sync now** try up to three
+  open networks, if allowed; the daily sync does not. Networks with a login page (hotels, cafés)
+  usually block the time servers; the watch reports that and moves on.
+- **Expected accuracy** between syncs: a few seconds on the 1.75C, under a second on the boards with
+  a clock chip. [docs/TIMEKEEPING.md](docs/TIMEKEEPING.md) has the measurements.
+- **Time zone**: US Pacific with automatic DST. There is no setting for it yet.
 
 ## Building from source
 
@@ -149,11 +162,11 @@ idf.py -B build-206 -p COM3 flash monitor
 ```
 
 Each board has its own component lock file (`dependencies.<id>.lock`). CI
-(`.github/workflows/build.yml`) builds all three boards in the `espressif/idf:v5.5.5` container,
-prints the key `sdkconfig` values so an option that gets ignored is visible, and uploads the
-merged binaries. On `main` it also publishes `site/` to GitHub Pages (ESP Web Tools) with one
-install button and manifest per board; `manifest.json` / `firmware.bin` stay the 1.75C build for
-older links.
+(`.github/workflows/build.yml`) runs the host tests, builds all three boards in the
+`espressif/idf:v5.5.5` container, prints the key `sdkconfig` values so an option that gets ignored is
+visible, and uploads the merged binaries. On `main` it also publishes `site/` to GitHub Pages (ESP Web
+Tools) with one install button and manifest per board: the new build under "Test builds", and under
+"Stable" the version named in `site/stable.txt` ([docs/RELEASING.md](docs/RELEASING.md)).
 
 Useful `idf.py menuconfig` options are under **Electric Pocket Watch**:
 
@@ -169,25 +182,31 @@ boards/<id>/board/  per-board pins, PWR button, board package (see boards/README
 main/
   main.c            boot sequence, boot-time sync
   controller.c      screen on/off, buttons, light sleep and wake sources
+  buttons.c         BOOT and PWR: short, long and double presses
   faces.c           face manager, battery indicator, status messages
   faces_fav.h       which face PWR goes to, given the saved favorites
   face_analog.c     Roman, Arabic, Black
   face_calendar.c   triple calendar / moon phase
   face_railroad.c   Railroad, Railroad night, Railroad 24 and Railroad 24 night
-  settings_ui.c     on-watch Settings menu
-  net.c             Wi-Fi join/scan, SNTP, open-network fallback
+  settings_ui.c     on-watch Settings menu; settings.c stores the values (NVS)
+  clock.c           the time: anchor, sleep correction, sync schedule, history
+  clock_model.c     its arithmetic, without hardware (tests/host)
+  clock_rtc.c       PCF85063 clock chip (1.75 / 1.75-B, 2.06)
+  ntp.c             network time with measured round trips (tests/host)
+  net.c             Wi-Fi join and scan, open-network fallback
   improv.c          Improv Wi-Fi over USB serial (used by the install page)
-  battlog.c         battery log in its own flash partition, CSV export
-  display_dma.c     preallocated strip buffer for display transfers
+  display.c         panel + LVGL start-up; display_dma.c: preallocated strip buffer
+  lowpower.c        panel deep standby and wake, sleep statistics
+  touch.c           touch controller, awake only while Settings is open
+  axp.c             AXP2101: battery, charger, power key, power off
+  parked.c          powers down the unused accelerometer and audio chips
   splash.c          boot screen, "Battery empty" message
-  ext_rtc.c         PCF85063 clock chip (1.75 / 1.75-B, 2.06)
-  display.c         panel + LVGL start-up without a touch input device
-  parked.c          powers down the unused touch, accelerometer and audio chips
-  axp.c buttons.c settings.c watch_time.c i2c_dev.c
+  battlog.c         battery log in its own flash partition; evlog.c: recent events; crashlog.c: last crash
   fonts/            Abril Fatface digits for the railroad dials (generated with lv_font_conv)
-site/               ESP Web Tools install page and manifest
-tests/host/         clock model and favorite faces tests, run on a PC: make -C tests/host
-tools/wifi.py       command-line Improv client, for debugging
+site/               install page, manifest, and stable.txt: which version is the stable one
+tests/host/         clock model, network time and favorite faces tests, run on a PC: make -C tests/host
+tools/              CI: stable.sh, site.sh; wifi.py: command-line Improv client, for debugging
+docs/               timekeeping measurements and design, making a version stable, cleanup list
 ```
 
 ### Board notes
@@ -198,7 +217,7 @@ tools/wifi.py       command-line Improv client, for debugging
 | I²C devices | AXP2101 0x34, QMI8658 0x6B, CST9217 0x5A, ES8311 0x18, ES7210 0x40 | same + TCA9554 0x20, PCF85063 0x51 | AXP2101 0x34, QMI8658 0x6B, FT3168 0x38, PCF85063 0x51, ES8311 0x18, ES7210 0x40 |
 | BOOT button | GPIO0, active low | GPIO0 | GPIO0 |
 | PWR key (SYS_OUT, high while held) | GPIO3 | TCA9554 P4 | GPIO10 |
-| IMU wake interrupt | GPIO21 = INT1 | GPIO21 = INT2 (INT1 on TCA9554 P6) | GPIO21 = INT1 |
+| IMU interrupt (unused) | GPIO21 = INT1 | GPIO21 = INT2 (INT1 on TCA9554 P6) | GPIO21 = INT1 |
 | LCD reset / touch reset | GPIO1 / GPIO2 | GPIO39 / GPIO40 | GPIO8 / GPIO9 |
 | Speaker amplifier enable | GPIO46 | GPIO46 | GPIO46 |
 | Other | | RTC INT on TCA9554 P3 | vibration motor GPIO18, RTC INT GPIO39 |
@@ -216,37 +235,25 @@ tools/wifi.py       command-line Improv client, for debugging
 
 ## Status and known limits
 
-- **Battery** (measured on the 1.75C): screen off, full to empty, **75.1 h on v0.11.1**
-  (48.5 h on v0.8.6); about 6 h with the screen always on (v0.8.x). Not yet re-measured since
-  panel deep standby (v0.13.0). Charging from 20 % takes about 1 h 45 min. The percentage
-  comes from a voltage curve measured on that cell; other boards use the same curve (single-cell
-  LiPo shape) until measured, so expect a few points of error there. Below 3.35 V the watch shows "Battery empty" and powers
-  itself off; USB or the PWR key turns it on again.
-- **Unused hardware** (v0.11.0): the accelerometer and both audio chips are powered down over I2C
-  and the speaker amplifier is held off (`main/parked.c`). The touch controller sleeps except
-  while Settings is open; its sleep command is verified and retried (`main/touch.c`). No pin is
-  latched with gpio_hold.
-- **Screen-off power**: while the screen is off the display panel is in deep standby (its memory
-  is lost; on wake it is reset, re-initialised and redrawn before it lights, about 0.2 s) and
-  the processor is in light sleep until BOOT or PWR. Settings > System shows how much of the
-  screen-off time the processor spent in light sleep (not the current drawn), and any failed
-  panel or touch power transitions.
-- **Battery log**: Settings > System > Send log over USB prints the log as CSV (one record per
-  15 min, every 2 min below 3.5 V, with reset and power-off reasons at each boot).
-- **1.75 / 1.75-B**: PWR is not on a wake-capable pin, so the watch wakes once a second to read
-  it; the PMIC latches presses in between, so a short tap still wakes it (within 1 s). BOOT wakes
-  at once.
-- **Timekeeping** (`main/clock.c`, `main/clock_rtc.c`, v0.15.0, rebuilt from scratch): the time is
-  an anchor (a UTC instant measured at an `esp_timer` instant) plus elapsed `esp_timer` time. Awake
-  that is crystal-timed; across light sleep ESP-IDF bridges it with the internal RC oscillator,
-  which is not trusted. Anchors come only from measurements: the PCF85063 (read before every
-  screen wake is drawn, then refined on its seconds rollover, and at least hourly) or the network
-  (SNTP's time hook is overridden, so SNTP hands over a measurement instead of setting the clock;
-  the RTC is written from it and verified). Every reference also measures the sleep clock's error,
-  which is stored and removed after each sleep - the 1.75C, without an RTC, relies on that and on a
-  daily automatic sync with a saved network. Before any measurement the faces say "Time not set".
-  Settings > System shows the source, RTC state, and the measured sleep-clock error.
-- Planned: hinged-lid opening animation, time-zone setting, alarm with chime.
+- **Battery**, measured with the screen off nearly all the time: the 1.75C (500 mAh) ran 6 days from full
+  to empty on 0.16; the 1.75-B (1000 mAh) used 31 % in 7.7 days on 0.17; the 2.06 ran 5.2 days on 0.17 with
+  a 500 mAh cell in place of its own 400 mAh one. With the screen always on, about 6 hours (1.75C). The
+  percentage comes from a voltage curve measured on the 1.75C's cell, so expect a few points of error on
+  the other boards. Below 3.35 V the watch powers itself off; USB or PWR turns it on again.
+- **Time zone**: US Pacific only.
+- **USB while asleep**: no board can be woken by the cable. The watch looks for it once a minute (every
+  30 s on the 1.75C); BOOT wakes it at once.
+- **Screen-off power**: the display panel is in deep standby (its memory is lost; on wake it is reset,
+  re-initialised and redrawn before it lights, about 0.2 s), the touch, motion and audio chips are powered
+  down or asleep, and the processor is in light sleep. Settings > System shows how much of the
+  screen-off time it really slept, and any failed panel or touch power transitions.
+- **Logs**: Settings > System > Send log over USB prints the battery log (one record per 15 min, every
+  2 min below 3.5 V), recent events, the clock's history and the last crash, if any. Nothing leaves the
+  watch any other way.
+- **2.06**: the round dials are drawn 410 pixels wide with full-size numerals, so a few of them run into
+  each other: the 5 and 7 (Railroad) and the VI (Roman) into the seconds dial, and on Calendar the windows
+  cover the 11, 1 and 6.
+- Planned: time-zone setting, hinged-lid opening animation, alarm with chime.
 
 ## License
 

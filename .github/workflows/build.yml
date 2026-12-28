@@ -8,11 +8,11 @@ on:
 
 jobs:
   host-tests:
-    # The clock model (main/clock_model.c) has no ESP-IDF dependency: tested on the host.
+    # The parts without an ESP-IDF dependency: clock model, network time, favorite faces.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Clock model tests
+      - name: Host tests
         run: make -C tests/host
 
   build:
@@ -47,6 +47,9 @@ jobs:
           ls -l firmware-$BOARD.bin
           echo "== resolved component versions =="
           grep -E "^  [a-z].*:$|^    version:" dependencies.$BOARD.lock | paste - - | head -40
+          # Once, to commit the lock files: their text as annotations, readable through the API.
+          L=$(gzip -9nc dependencies.$BOARD.lock | base64 -w0)
+          for ((i = 0; i < ${#L}; i += 3800)); do echo "::notice title=lock-$BOARD-$((i / 3800))::${L:i:3800}"; done
 
       - name: Upload firmware
         uses: actions/upload-artifact@v7
@@ -66,46 +69,35 @@ jobs:
           if-no-files-found: error
 
   stable:
-    # The last firmware confirmed on real hardware (site/stable.txt: "<git ref> <version> <board>").
-    # Rebuilt from that exact commit so the install page always offers a known-good build.
+    # What the page's stable buttons install, named in site/stable.txt:
+    #   v0.19.0 0.19.0 RUN_ID 175c 175 206   the files that build run made and that were worn on the
+    #                                        watches. Kept in a GitHub release (made here the first
+    #                                        time, see docs/RELEASING.md) and never rebuilt.
+    #   stable-0.8.7 0.8.7 rebuild 175c      from before there were releases: rebuilt from that ref.
     runs-on: ubuntu-latest
-    container: espressif/idf:v5.5.5
+    permissions:
+      contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Build stable firmware
+      - name: Stable firmware
         shell: bash
-        run: |
-          set -e
-          git config --global --add safe.directory "*"
-          read REF VER BOARD < site/stable.txt
-          echo "stable: $REF v$VER board $BOARD"
-          git worktree add ../stable "origin/$REF" 2>/dev/null || git worktree add ../stable "$REF"
-          cd ../stable
-          . "$IDF_PATH/export.sh"
-          if [ -f sdkconfig.stage2 ]; then
-            D="sdkconfig.defaults;sdkconfig.stage2"       # layout before v0.10.0
-            idf.py -B b -D SDKCONFIG=b/sdkconfig -D SDKCONFIG_DEFAULTS="$D" set-target esp32s3
-            idf.py -B b -D SDKCONFIG=b/sdkconfig -D SDKCONFIG_DEFAULTS="$D" build
-          else
-            idf.py -B b -D BOARD=$BOARD -D SDKCONFIG=b/sdkconfig set-target esp32s3
-            idf.py -B b -D BOARD=$BOARD -D SDKCONFIG=b/sdkconfig build
-          fi
-          idf.py -B b -D SDKCONFIG=b/sdkconfig merge-bin -o merged-stable.bin
-          cp -f "$(find . -name merged-stable.bin | head -1)" "$GITHUB_WORKSPACE/firmware-stable.bin"
-          ls -l "$GITHUB_WORKSPACE/firmware-stable.bin"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: tools/stable.sh
       - uses: actions/upload-artifact@v7
         with:
           name: firmware-stable
-          path: firmware-stable.bin
+          path: stable-out/firmware-stable-*.bin
           if-no-files-found: error
 
   pages:
     # Publishes the browser installer (ESP Web Tools): one install button and manifest per board.
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: [host-tests, build, stable]
-    continue-on-error: true
     runs-on: ubuntu-latest
     permissions:
       pages: write
@@ -128,38 +120,7 @@ jobs:
       - name: Assemble site
         shell: bash
         run: |
-          set -e
-          VER=$(sed -n 's/.*WATCH_VERSION *"\(.*\)".*/\1/p' main/version.h)
-          SHA=${GITHUB_SHA::7}
-          mkdir -p _site
-          cp site/index.html _site/
-          # The manifest version carries the build id, so it never equals the version the watch
-          # reports and the installer always offers to install (same-version reinstall included).
-          # The firmware URLs carry it too, so a cached older binary is never flashed.
-          #
-          # Each merged image is installed as two parts that skip 0x9000-0x10000 (nvs, phy_init):
-          # bootloader + partition table (0x0-0x9000) and the app (from 0x10000). Written whole from
-          # 0x0, the 0xFF fill between them erased Wi-Fi, settings, the clock calibration and the
-          # sync history on every install. The installer's "erase device" choice still wipes all.
-          part() {                                    # part <merged image> <published name> <label>
-            local size; size=$(stat -c%s "$1")
-            [ "$size" -gt 65536 ] || { echo "$1: $size bytes, too small"; exit 1; }
-            head -c 36864 "$1" > "_site/$2-boot.bin"
-            tail -c +65537 "$1" > "_site/$2-app.bin"
-            cp "$1" "_site/$2.bin"                    # whole image, for esptool or a full reflash
-            sed -e "s/__VERSION__/$3/g" -e "s/__BOOT__/$2-boot.bin?v=$SHA/g" \
-                -e "s/__APP__/$2-app.bin?v=$SHA/g" site/manifest.json > "_site/manifest-${2#firmware-}.json"
-          }
-          for B in 175c 175 206; do
-            part fw/firmware-$B.bin firmware-$B "$VER (build $SHA)"
-          done
-          # Stable = last build confirmed on hardware. Older links (manifest.json / firmware.bin) get it too.
-          read SREF SVER SBOARD < site/stable.txt
-          part fw/firmware-stable.bin firmware-stable "$SVER (stable, build $SHA)"
-          cp _site/manifest-stable.json _site/manifest.json
-          sed -i -e "s/__VERSION__/$VER/g" -e "s/__STABLE__/$SVER/g" _site/index.html
-          ls -l _site
-          cat _site/manifest-206.json
+          tools/site.sh fw _site
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site

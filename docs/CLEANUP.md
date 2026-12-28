@@ -1,8 +1,9 @@
 # Cleanup list
 
 Diagnostics and scaffolding added while stabilising timekeeping and battery life. Remove, shrink or
-put behind a debug setting when 0.17.x is promoted to stable. Add to
-this list whenever something temporary goes in.
+put behind a debug setting once a version with all three boards is stable (docs/RELEASING.md). Not before:
+the week of testing needs them, and what was tested is what gets released. All of them together cost well
+under 1 % of the battery and print only over USB. Add to this list whenever something temporary goes in.
 
 ## Done in 0.17.0
 
@@ -20,6 +21,8 @@ Kept: crash-decode workflow (`.github/workflows/decode.yml`), the charger settin
 
 - 0.18: the 0.17 clock history converter (`hist_migrate()` in `clock.c`) and the old NVS key `hist`: remove
   once no unit runs anything older than 0.18.
+- 0.19: what earlier network references are worth (`hist_old_refs()`, `RTC_ROUGH_MIN_S` and the 650 ms in
+  `store_init()`, `clock.c`): remove once no unit runs anything older than 0.19.
 
 ## Shrink or put behind a "Diagnostics" setting (off by default)
 
@@ -43,9 +46,8 @@ Kept: crash-decode workflow (`.github/workflows/decode.yml`), the charger settin
 ## Other tidy-ups
 
 - `docs/TIMEKEEPING.md`: move the lab history (runs 1-6) to an appendix; keep the design and current results at the top.
-- 2.06 dials (410 px, numerals not scaled down): on Railroad the 5 and 7 run into the seconds sub-dial; on
-  Calendar the day/month windows cover the 11 and 1 and the moon window covers the 6.
+- 2.06 dials (410 px, numerals not scaled down): on Railroad the 5 and 7 and on Roman the VI run into the seconds
+  sub-dial; on Calendar the day/month windows cover the 11 and 1 and the moon window covers the 6.
 - Settings > Display: "On while charging: On" and "Battery indicator: On" wrap to two lines in a one-line row.
-- Install page, "Change Wi-Fi later": the on-watch "Choose network" steps apply to stable 0.8.7 only. Remove them
-  when stable moves on.
-- Stable build warning `stage1_loop defined but not used` (old stable code) disappears when stable moves to 0.16.x.
+- Install page: the last sentence of "On the watch" is about stable 0.8.7. Remove it when stable moves on, with
+  the `rebuild` case in `tools/stable.sh`.

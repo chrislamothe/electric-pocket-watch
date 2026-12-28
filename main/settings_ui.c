@@ -15,7 +15,7 @@
  *             ├─ Time ──────┬─ status block (source, accuracy, calibration, last check) - live
  *             │             ├─ Sync now
  *             │             ├─ Set by hand ── +-1 day / hour / minute, seconds to :00 now
- *             │             ├─ Daily (1.75C) / Weekly (RTC boards) sync: On/Off - saved network, screen off
+ *             │             ├─ Daily sync: On/Off - saved network, screen off
  *             │             ├─ Auto-calibrate: On/Off, Reset calibration (1.75C: sleep clock; RTC boards: RTC trim)
  *             ├─ Display ───┬─ Brightness: 20..100 %
  *             │             ├─ Screen on: 5/10/20/30 s / always
@@ -776,7 +776,7 @@ static void build_time(void)
     item(s_list, "Sync now", on_sync, NULL);
     item(s_list, "Set by hand", on_to_settime, NULL);
     char txt[40];
-    snprintf(txt, sizeof(txt), "%s sync: %s", pcf_present() ? "Weekly" : "Daily", settings_get_int("auto_sync", CLOCK_AUTO_SYNC_DEFAULT) ? "On" : "Off");
+    snprintf(txt, sizeof(txt), "Daily sync: %s", settings_get_int("auto_sync", CLOCK_AUTO_SYNC_DEFAULT) ? "On" : "Off");
     item(s_list, txt, on_auto_sync, NULL);
     /* 1.75C: the sleep-clock calibration; RTC boards: the RTC trim (0.18) */
     snprintf(txt, sizeof(txt), "Auto-calibrate: %s", settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT) ? "On" : "Off");

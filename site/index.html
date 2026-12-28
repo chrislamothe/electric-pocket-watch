@@ -26,6 +26,9 @@
   .board { border:1px solid var(--line); border-radius:12px; padding:16px; }
   .board b { display:block; font-weight:normal; font-size:1.05rem; margin-bottom:2px; }
   .board .dim { margin:0 0 12px; }
+  .board[hidden] { display:none; }
+  a { color:var(--brass); }
+  .foot { color:var(--dim); font-size:.92rem; text-align:center; margin:28px 0 0; }
 </style>
 </head>
 <body>
@@ -34,20 +37,44 @@
   <p class="sub">Firmware for Waveshare ESP32-S3 AMOLED boards</p>
 
   <div class="card">
-    <h2>Stable: version <span id="v-stable">__STABLE__</span> (1.75C only)</h2>
-    <p class="dim">The last version confirmed working on a real ESP32-S3-Touch-AMOLED-1.75C. Use this unless you are testing.</p>
-    <esp-web-install-button data-manifest="manifest-stable.json">
-      <button slot="activate">Connect 1.75C (stable)</button>
-      <span slot="unsupported" class="warn">This browser can't talk to USB devices. Use Chrome or Edge on a computer.</span>
-      <span slot="not-allowed" class="warn">This page must be opened over https.</span>
-    </esp-web-install-button>
-    <p class="dim">If the watch doesn't show up as a port: unplug it, hold BOOT, plug it in while holding, then release and click again.</p>
+    <h2>Stable: version <span id="v-stable">__STABLE__</span></h2>
+    <p class="dim">Tested on real watches. Use this unless you want to try a new version.</p>
+    <div class="boards">
+      <div class="board" data-stable="175c" hidden>
+        <b>ESP32-S3-Touch-AMOLED-1.75C</b>
+        <p class="dim">1.75&Prime; round, aluminium case</p>
+        <esp-web-install-button data-manifest="manifest-stable-175c.json">
+          <button slot="activate">Connect 1.75C (stable)</button>
+          <span slot="unsupported" class="warn">This browser can't talk to USB devices. Use Chrome or Edge on a computer.</span>
+          <span slot="not-allowed" class="warn">This page must be opened over https.</span>
+        </esp-web-install-button>
+      </div>
+      <div class="board" data-stable="175" hidden>
+        <b>ESP32-S3-Touch-AMOLED-1.75 / 1.75-B</b>
+        <p class="dim">1.75&Prime; round, bare board or with protective case (SKU 31261 / 31262)</p>
+        <esp-web-install-button data-manifest="manifest-stable-175.json">
+          <button slot="activate">Connect 1.75 / 1.75-B (stable)</button>
+          <span slot="unsupported" class="warn">This browser can't talk to USB devices. Use Chrome or Edge on a computer.</span>
+          <span slot="not-allowed" class="warn">This page must be opened over https.</span>
+        </esp-web-install-button>
+      </div>
+      <div class="board" data-stable="206" hidden>
+        <b>ESP32-S3-Touch-AMOLED-2.06</b>
+        <p class="dim">2.06&Prime; rectangular watch board (SKU 31957)</p>
+        <esp-web-install-button data-manifest="manifest-stable-206.json">
+          <button slot="activate">Connect 2.06 (stable)</button>
+          <span slot="unsupported" class="warn">This browser can't talk to USB devices. Use Chrome or Edge on a computer.</span>
+          <span slot="not-allowed" class="warn">This page must be opened over https.</span>
+        </esp-web-install-button>
+      </div>
+    </div>
+    <p class="dim" id="stable-others" hidden>Your board isn't here? It has no stable version yet: use the test builds below.</p>
   </div>
 
   <div class="card">
     <h2>Test builds: version <span id="v-test">__VERSION__</span></h2>
-    <p class="dim warn">Not yet confirmed on hardware. They may not work; the stable button above always restores a 1.75C.</p>
-    <p class="dim">Pick your board. The model is printed on the box label (for example <i>ESP32-S3-Touch-AMOLED-1.75C-EN</i>). Each board needs its own firmware.</p>
+    <p class="dim warn">New and still being tested: something may not work. If your board has a stable button above, it goes back to the tested version.</p>
+    <p class="dim">The model is printed on the box label (for example <i>ESP32-S3-Touch-AMOLED-1.75C-EN</i>). Each board needs its own firmware.</p>
     <div class="boards">
       <div class="board">
         <b>ESP32-S3-Touch-AMOLED-1.75C</b>
@@ -77,40 +104,41 @@
         </esp-web-install-button>
       </div>
     </div>
-    <p class="dim">Plug the watch into this computer with a USB-C data cable, click its button, and pick the watch's port (USB JTAG/serial debug unit). Firmware for a different board will not run correctly; if the screen stays dark after installing, check the board name and install again.</p>
+    <p class="dim">If the screen stays dark after installing, check the board name and install again.</p>
   </div>
 
   <div class="card">
-    <h2>First install</h2>
+    <h2>Installing</h2>
     <ol>
-      <li>Click your board's button and choose <b>Install Electric Pocket Watch</b>.</li>
-      <li>When it finishes, the page asks for your Wi-Fi network and password. The watch joins once, sets its clock, and turns Wi-Fi off again.</li>
+      <li>Plug the watch into this computer with a USB-C <b>data</b> cable and press <b>BOOT</b> to wake it. A sleeping watch can take a minute to notice the cable.</li>
+      <li>Click your board's button, pick the port <i>USB JTAG/serial debug unit</i> and choose <b>Install Electric Pocket Watch</b>.</li>
+      <li>The first time, the page then asks for your Wi-Fi network (2.4 GHz) and password. The watch sets its clock from it, and again once a day while the screen is off. The rest of the time Wi-Fi is off.</li>
     </ol>
-    <p class="dim">Use a 2.4 GHz network. Choosing <b>erase</b> during install also erases the saved Wi-Fi and the battery log.</p>
+    <p class="dim">Installing a new version keeps your Wi-Fi, settings and favorite faces, unless you choose <b>erase</b>.</p>
+    <p class="dim">No port to pick? Try another cable (some only charge). Then unplug the watch, hold BOOT, plug it in while holding, let go, and click again.</p>
+    <p class="dim">The watch shows US Pacific time. There is no time zone setting yet.</p>
   </div>
 
   <div class="card">
     <h2>Change Wi-Fi later</h2>
-    <p class="dim">On the watch: Settings &rarr; Wi-Fi &rarr; Choose network, pick one, type the password. Or from this page:</p>
-    <ol>
-      <li>Plug the watch in and click your board's button.</li>
-      <li>Choose <b>Change Wi-Fi</b> (or <b>Connect to Wi-Fi</b>) and enter the network.</li>
-    </ol>
+    <p class="dim">Plug the watch in, press BOOT, click your board's button and choose <b>Change Wi-Fi</b> (or <b>Connect to Wi-Fi</b>).</p>
   </div>
 
   <div class="card">
     <h2>On the watch</h2>
     <ol>
-      <li><b>Buttons, plus touch in Settings:</b> in the test builds touch works only inside the Settings menu. (The stable build still has touch everywhere and double-tap wake.)</li>
-      <li><b>Screen on / off:</b> press BOOT. Only BOOT wakes the watch. In Settings, BOOT goes back to the watch face first.</li>
+      <li><b>Screen on / off:</b> press BOOT. Only BOOT wakes the watch.</li>
       <li><b>Change face:</b> press PWR. To step through only the faces you like, save them in Settings &gt; Favorite faces.</li>
-      <li><b>Settings:</b> double-press PWR. Touch the items, or press PWR to move the highlight and hold it to select. Double-press PWR to close. Favorite faces, Wi-Fi, Time (sync now, set by hand), Display, System (battery, log, power off, restart).</li>
-      <li><b>Wi-Fi network:</b> saved from this page over USB, right after installing.</li>
-      <li><b>Set the time:</b> automatic over Wi-Fi, or Settings &gt; Time &gt; Sync now.</li>
+      <li><b>Settings:</b> double-press PWR. Touch the items, or press PWR to move the highlight and hold it to select. BOOT or another double-press goes back to the face.</li>
+      <li><b>Set the time:</b> automatic over Wi-Fi, or Settings &gt; Time.</li>
       <li><b>Power off:</b> Settings &gt; System &gt; Power off (select twice). Press PWR or plug in USB to turn it back on.</li>
+      <li><b>If it ever freezes:</b> hold PWR for about 7 seconds until the power cuts, then press PWR to start it again.</li>
     </ol>
-    <p class="dim">The 1.75 / 1.75-B and 2.06 have a battery-backed clock chip, so they keep the time while powered off. The 1.75C sets its clock over Wi-Fi after each power-on.</p>
+    <p class="dim">The 1.75 / 1.75-B and 2.06 have a clock chip, so they keep the time while powered off. The 1.75C needs Wi-Fi, or setting by hand, after each power-on.</p>
+    <p class="dim">Stable 0.8.7 is older and works differently: touch works everywhere, a double tap also wakes it, and Wi-Fi can be chosen on the watch.</p>
   </div>
+
+  <p class="foot"><a href="https://github.com/chrislamothe/electric-pocket-watch">Source code and licenses</a> (MIT) &middot; <a href="https://github.com/chrislamothe/electric-pocket-watch/issues">Report a problem</a></p>
 </main>
 <script>
 // The page and its manifests are cached by the browser for several minutes. Load the manifests
@@ -119,12 +147,20 @@ const stamp = Date.now();
 document.querySelectorAll('esp-web-install-button[data-manifest]').forEach((b) => {
   b.setAttribute('manifest', b.dataset.manifest + '?t=' + stamp);
 });
-for (const [id, file] of [['v-stable', 'manifest-stable.json'], ['v-test', 'manifest-175c.json']]) {
-  fetch(file + '?t=' + stamp, { cache: 'no-store' })
-    .then((r) => r.json())
-    .then((m) => { document.getElementById(id).textContent = m.version; })
-    .catch(() => {});
-}
+const manifest = (file) => fetch(file + '?t=' + stamp, { cache: 'no-store' })
+  .then((r) => (r.ok ? r.json() : null))
+  .catch(() => null);
+manifest('manifest-175c.json').then((m) => { if (m) document.getElementById('v-test').textContent = m.version; });
+// A board has a stable button once there is a stable build for it.
+document.querySelectorAll('[data-stable]').forEach(async (el) => {
+  const m = await manifest('manifest-stable-' + el.dataset.stable + '.json');
+  if (m) {
+    document.getElementById('v-stable').textContent = m.version.replace('stable, ', '');
+    el.hidden = false;
+  } else {
+    document.getElementById('stable-others').hidden = false;
+  }
+});
 
 // "Copy all" in the installer's Logs & Console view. The view only offers "Download Logs", which
 // also resets the watch; this copies everything the console has received without touching it.

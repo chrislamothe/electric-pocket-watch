@@ -24,7 +24,7 @@ CONFIG_LV_OS_FREERTOS=y
 CONFIG_LV_OBJ_STYLE_CACHE=y
 CONFIG_LV_DEF_REFR_PERIOD=15
 CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=1
-# Dark default theme for the settings keyboard and text field.
+# Dark default theme.
 CONFIG_LV_THEME_DEFAULT_DARK=y
 # LVGL warnings and asserts go to the serial console instead of hanging silently.
 CONFIG_LV_USE_LOG=y
@@ -34,9 +34,10 @@ CONFIG_LV_LOG_PRINTF=y
 # oscillator is more stable than the default 136 kHz RC for timekeeping in sleep
 # (ESP-IDF system_time docs), at about 5 uA more sleep current.
 CONFIG_RTC_CLK_SRC_INT_8MD256=y
-# A firmware hang (task watchdog: a CPU's idle task starved for 5 s) panics and reboots
-# instead of leaving a frozen or black screen.
+# A firmware hang (task watchdog: a CPU's idle task starved, or the main loop in controller.c blocked,
+# for 15 s) panics and reboots instead of leaving a frozen or black screen.
 CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=15
 # Keep internal RAM free for DMA: the display strip buffer (main/display_dma.c) and drivers.
 # Wi-Fi/lwIP buffers go to PSRAM and general mallocs fall back to PSRAM once internal free RAM
 # drops below 128 KB.

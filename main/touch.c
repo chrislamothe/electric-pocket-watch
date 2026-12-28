@@ -158,7 +158,7 @@ static void touch_task(void *arg)
             s_pressed = false;
             s_no_answer++;
             evlog_add("touch_na", "", axp_battery_mv(), (int32_t)s_no_answer);
-            ESP_LOGW(TAG, "touch controller not answering (battery %d mV); BOOT still works the menu",
+            ESP_LOGW(TAG, "touch controller not answering (battery %d mV); PWR still works the menu",
                      axp_battery_mv());
             if (s_no_answer <= 2) {                     /* one more reset pulse, twice per boot at most */
                 reset_pulse();

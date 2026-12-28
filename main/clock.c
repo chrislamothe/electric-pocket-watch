@@ -22,7 +22,6 @@
 #include "evlog.h"
 #include "net.h"
 #include "settings.h"
-#include "version.h"
 
 static const char *TAG = "clock";
 
@@ -31,13 +30,12 @@ static const char *TAG = "clock";
 #define SEC_US              1000000LL
 #define HOUR_US             (3600LL * SEC_US)
 #define SLEEP_CAP_US        (30LL * SEC_US)         /* 1.75C: the regime the calibration covers */
-#define NET_UNC_US          (100LL * 1000)          /* SNTP sample: round trip unknown, bound 100 ms */
 #define MANUAL_UNC_US       SEC_US                  /* a person pressing at :00 */
 #define MANUAL_GUESS_UNC_US (12LL * HOUR_US)        /* started from the build date */
+#define MANUAL_SESSION_US   (10LL * 60 * SEC_US)    /* the buttons still correct the setting just made */
 #define RETAIN_MAX_US       (10LL * 60 * SEC_US)    /* reset gap accepted for retained time */
-#define AUTO_RC_US          (24 * HOUR_US)
-#define AUTO_RTC_US         (7 * 24 * HOUR_US)
-#define AUTO_RETRY_US       (2 * HOUR_US)
+#define AUTO_SYNC_US        (24 * HOUR_US)
+#define AUTO_RETRY_US       ((s_rtc ? 6 : 2) * HOUR_US)     /* after a failed sync; the RTC can wait longer */
 #define RTC_WRITE_DELAY_US  (3LL * SEC_US)          /* manual changes: write once they settle */
 #define HIST_N              32
 
@@ -69,7 +67,7 @@ static int64_t mono(void) { return esp_timer_get_time(); }
 typedef enum { REQ_WAKE, REQ_NET, REQ_SHIFT, REQ_ZERO, REQ_CAL_RESET } req_type_t;
 typedef struct {
     req_type_t type;
-    int64_t a, b;
+    int64_t a, b, c;
 } req_t;
 
 static QueueHandle_t s_q;
@@ -84,7 +82,8 @@ static bool s_rtc, s_rtc_trusted;
 static pcf_status_t s_rtc_last = PCF_OK, s_rtc_write = PCF_OK;
 static bool s_rtc_written;
 static int64_t s_rtc_wr_s;                      /* UTC of the last verified RTC write, 0 = unknown */
-static bool s_rtc_write_pending;
+static int32_t s_rtc_wr_ms;                     /* uncertainty of the time written then, -1 = unknown */
+static volatile bool s_rtc_write_pending;       /* set by hand, not yet in the RTC */
 static int64_t s_rtc_write_at;
 static uint32_t s_rtc_failures, s_conflicts, s_refines;
 
@@ -100,7 +99,7 @@ static struct {
 static volatile int32_t s_rtc_bound_ppb = CM_RTC_UNTRIMMED_PPB;
 
 static struct {
-    bool ok;
+    bool ok, by_hand;
     int64_t utc, mono, unc;
 } s_ref;                                        /* last reference */
 static int64_t s_mono_net;                      /* last network reference, 0 = none */
@@ -127,7 +126,8 @@ typedef struct {
     int32_t rtc_span_s;        /* RTC boards: the error is the RTC's over this span since its last network
                                 * write (0 = not an RTC check) */
     int8_t rtc_code;           /* trim code in effect over that span */
-    uint8_t pad2[3];
+    uint8_t fine;              /* both ends of the span measured by ntp.c (0.19), not late by up to 0.65 s */
+    uint8_t pad2[2];
 } hist_t;
 
 /* 0.17 layout (NVS "hist"), converted once at start-up. */
@@ -254,22 +254,27 @@ static void publish(int64_t utc, int64_t m, int64_t unc, bool known, clock_quali
     mirror();
 }
 
-/* RTC uncertainty now: the rate bound (measured, or CM_RTC_UNTRIMMED_PPB) since the last verified write. */
+/* RTC uncertainty now: that of the time last written, plus the rate bound (measured, or
+ * CM_RTC_UNTRIMMED_PPB) since then. */
 static int64_t rtc_unc(bool *known)
 {
     int64_t now_s = now_est() / SEC_US;
-    *known = s_rtc_wr_s > 0 && now_s >= s_rtc_wr_s;
-    return *known ? cm_elapsed_unc_us((now_s - s_rtc_wr_s) * SEC_US) * s_rtc_bound_ppb / CM_AWAKE_PPB : 0;
+    *known = s_rtc_wr_s > 0 && now_s >= s_rtc_wr_s && s_rtc_wr_ms >= 0;
+    return *known ? s_rtc_wr_ms * 1000LL + cm_elapsed_unc_us((now_s - s_rtc_wr_s) * SEC_US) * s_rtc_bound_ppb / CM_AWAKE_PPB : 0;
 }
 
 /* ---------------------------------------------------------------- persistence */
 
+/* What a calibration depends on. SLEEP_PATH stands for the code around light sleep: change it when that
+ * changes how long the watch is awake per sleep (or anything else that shifts the measured error), and
+ * only then: a new value sends every 1.75C back to the default until two syncs confirm it. (Until 0.18
+ * the firmware's minor version stood here; the string is unchanged, so 0.18 calibrations stay valid.) */
+#define SLEEP_PATH "0.18"
+
 static void fingerprint_init(void)
 {
     char s[96];
-    const char *minor_end = strchr(strchr(WATCH_VERSION, '.') + 1, '.');
-    int minor_len = minor_end ? (int)(minor_end - WATCH_VERSION) : (int)strlen(WATCH_VERSION);
-    snprintf(s, sizeof(s), "%s|%s|%lld|%d.%d.%d|%.*s", BOARD_SHORT,
+    snprintf(s, sizeof(s), "%s|%s|%lld|%d.%d.%d|%s", BOARD_SHORT,
 #if CONFIG_RTC_CLK_SRC_INT_8MD256
              "RC_FAST/256",
 #elif CONFIG_RTC_CLK_SRC_INT_RC
@@ -277,8 +282,7 @@ static void fingerprint_init(void)
 #else
              "other",
 #endif
-             (long long)SLEEP_CAP_US, ESP_IDF_VERSION_MAJOR, ESP_IDF_VERSION_MINOR, ESP_IDF_VERSION_PATCH, minor_len,
-             WATCH_VERSION);
+             (long long)SLEEP_CAP_US, ESP_IDF_VERSION_MAJOR, ESP_IDF_VERSION_MINOR, ESP_IDF_VERSION_PATCH, SLEEP_PATH);
     s_fp = cm_hash(s, strlen(s), 0);
     ESP_LOGI(TAG, "configuration %s -> %08lx", s, (unsigned long)s_fp);
 }
@@ -339,6 +343,17 @@ static void hist_migrate(int n)
     ESP_LOGI(TAG, "history: %d records converted to the 0.18 format", n);
 }
 
+/* References before 0.19 claimed +-100 ms; SNTP was up to 0.65 s late. Their intervals still count, for as
+ * much as they are worth. */
+static void hist_old_refs(void)
+{
+    for (int i = 0; i < s_hist_n; i++) {
+        if (s_hist[i].obs.ref_unc_us == 200000) {
+            s_hist[i].obs.ref_unc_us = 700000;
+        }
+    }
+}
+
 static void store_init(void)
 {
     if (nvs_open("clock", NVS_READWRITE, &s_nvs) != ESP_OK) {
@@ -362,6 +377,7 @@ static void store_init(void)
         } else {
             hist_migrate((int)n);
         }
+        hist_old_refs();
     }
     if (s_nvs) {
         nvs_get_i64(s_nvs, "rtc_wr", &s_rtc_wr_s);
@@ -371,6 +387,8 @@ static void store_init(void)
         nvs_get_u8(s_nvs, "rtc_wnet", &wnet);           /* absent: units before 0.18 synced over the network */
         s_rtc_code = code;
         s_rtc_wr_net = wnet != 0;
+        s_rtc_wr_ms = s_rtc_wr_net ? 650 : 1000;        /* written before 0.19: SNTP was up to 0.65 s late */
+        nvs_get_i32(s_nvs, "rtc_wunc", &s_rtc_wr_ms);
     }
 }
 
@@ -420,13 +438,15 @@ static void rtc_failed(pcf_status_t st, const char *during)
 
 /* ---------------------------------------------------------------- RTC trim (service task / start-up) */
 
+#define RTC_ROUGH_MIN_S 86400       /* spans between SNTP references (before 0.19) need this length to be of use */
+
 /* Rate and bound from the RTC checks in the history. */
 static void rtc_fit_refresh(void)
 {
     static cm_rtc_obs_t o[HIST_N];
     int n = 0;
     for (int i = 0; i < s_hist_n; i++) {
-        if (s_hist[i].rtc_span_s > 0) {
+        if (s_hist[i].rtc_span_s > 0 && (s_hist[i].fine || s_hist[i].rtc_span_s >= RTC_ROUGH_MIN_S)) {
             o[n].span_s = s_hist[i].rtc_span_s;
             o[n].err_us = (int64_t)s_hist[i].shown_err_ms * 1000;
             o[n].code = s_hist[i].rtc_code;
@@ -499,10 +519,14 @@ static void rtc_write_now(bool from_net)
     if (s_rtc_write == PCF_OK) {
         s_rtc_trusted = true;
         s_rtc_last = PCF_OK;
+        bool known;
+        int64_t unc = clock_uncertainty_us(&known);
         s_rtc_wr_s = now_est() / SEC_US;
+        s_rtc_wr_ms = known && unc < HOUR_US ? (int32_t)(unc / 1000 + 1) : -1;
         s_rtc_wr_net = from_net;
         if (s_nvs) {
             nvs_set_i64(s_nvs, "rtc_wr", s_rtc_wr_s);
+            nvs_set_i32(s_nvs, "rtc_wunc", s_rtc_wr_ms);
             nvs_set_u8(s_nvs, "rtc_wnet", from_net ? 1 : 0);
             nvs_commit(s_nvs);
         }
@@ -540,6 +564,11 @@ static void take_reference(int64_t utc, int64_t m, int64_t unc, clock_source_t s
         h.obs.raw_err_us = elapsed - (utc - s_ref.utc);
         h.obs.ref_unc_us = s_ref.unc + unc;
         h.obs.fingerprint = s_fp;
+        if (!cm_plausible(&h.obs, s_cal.err_ppb)) {
+            ESP_LOGW(TAG, "%+.0f s in %.1f h is no clock error (time zone or setting changed): not counted",
+                     h.obs.raw_err_us / 1e6, elapsed / 3.6e9);
+            memset(&h.obs, 0, sizeof(h.obs));
+        }
     }
     /* The time it replaced came straight from the RTC (re-anchored with no sleep since), so the error
      * is the RTC's own over the span. */
@@ -547,8 +576,10 @@ static void take_reference(int64_t utc, int64_t m, int64_t unc, clock_source_t s
         src_before != CLOCK_SRC_RETAINED && src_before != CLOCK_SRC_MANUAL) {
         h.rtc_span_s = (int32_t)iv->span_s;
         h.rtc_code = (int8_t)iv->code;
+        h.fine = s_rtc_wr_ms >= 0 && s_rtc_wr_ms < 500 && unc < 500000;
     }
     s_ref.ok = true;
+    s_ref.by_hand = src == CLOCK_SRC_MANUAL;
     s_ref.utc = utc;
     s_ref.mono = m;
     s_ref.unc = unc;
@@ -562,7 +593,7 @@ static void take_reference(int64_t utc, int64_t m, int64_t unc, clock_source_t s
     if (!s_rtc && v != CM_VAL_SKIP) {
         cm_cal_t c = s_cal;
         bool changed = cm_cal_note(&c, v);
-        if (v == CM_VAL_FAIL && settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT)) {
+        if (settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT)) {
             static cm_obs_t obs[HIST_N + 1];
             int n = 0;
             for (int i = 0; i < s_hist_n; i++) {
@@ -656,7 +687,21 @@ static void rtc_refine(void)
     }
 }
 
-static bool apply_network(int64_t utc, int64_t m)
+/* Daily; sooner while the watch is still learning its own rate: after 1, 2, 4... hours on the 1.75C, after
+ * 6.5 h (long enough for a trim check, CM_RTC_MIN_SPAN_S) on RTC boards. last_us: the interval that this sync closed. */
+static int64_t next_sync_in(int64_t last_us)
+{
+    if (s_rtc) {
+        return s_rtc_fit.ok ? AUTO_SYNC_US : 13 * HOUR_US / 2;
+    }
+    if (s_cal.state == CM_CAL_QUALIFIED) {
+        return AUTO_SYNC_US;
+    }
+    int64_t t = 2 * last_us;
+    return t < HOUR_US ? HOUR_US : t > AUTO_SYNC_US ? AUTO_SYNC_US : t;
+}
+
+static bool apply_network(int64_t utc, int64_t m, int64_t unc)
 {
     if (utc / SEC_US < MIN_UTC_S) {
         ESP_LOGW(TAG, "network time %lld rejected", (long long)(utc / SEC_US));
@@ -682,15 +727,16 @@ static bool apply_network(int64_t utc, int64_t m)
             iv.span_s = utc / SEC_US - s_rtc_wr_s;
         }
     }
-    take_reference(utc, m, NET_UNC_US, CLOCK_SRC_NETWORK, true, &iv);
+    int64_t last = s_ref.ok ? m - s_ref.mono : 0;
+    take_reference(utc, m, unc, CLOCK_SRC_NETWORK, true, &iv);
     s_mono_net = m;
-    s_next_auto = mono() + (s_rtc ? AUTO_RTC_US : AUTO_RC_US);
     if (s_rtc) {
         rtc_write_now(true);
         if (s_rtc_write == PCF_OK) {
             rtc_trim_update();
         }
     }
+    s_next_auto = mono() + next_sync_in(last);
     return true;
 }
 
@@ -718,7 +764,13 @@ static void manual_shift(int64_t delta)
         s_a.src = CLOCK_SRC_MANUAL;
         s_gen++;
         taskEXIT_CRITICAL(&s_mux);
-        s_ref.utc += delta;                                       /* keeps the open interval consistent */
+        /* Hours and days: another time zone or a wrong setting, so a reference made by hand moves along.
+         * Minutes: part of the same setting if it was just made, else the drift that the next :00 press
+         * should measure (moving the reference too hid it: a watch without Wi-Fi never learned an error of
+         * more than half a minute between settings). A network reference was right: it stays. */
+        if (s_ref.by_hand && (llabs(delta) >= HOUR_US || mono() - s_ref.mono < MANUAL_SESSION_US)) {
+            s_ref.utc += delta;
+        }
         mirror();
     }
     evlog_add("m_shift", "", (int32_t)(delta / SEC_US), 0);
@@ -758,13 +810,14 @@ static void clock_task(void *arg)
         if (xQueueReceive(s_q, &r, wait) == pdTRUE) {
             switch (r.type) {
             case REQ_WAKE:
-                if (s_rtc && s_rtc_trusted) {
+                /* While a time set by hand waits to be written, the RTC still holds the old one. */
+                if (s_rtc && s_rtc_trusted && !s_rtc_write_pending) {
                     hw_begin();
                     rtc_wake_coarse();
                     hw_end();
                 }
                 xSemaphoreGive(s_wake_done);
-                if (s_rtc && s_rtc_trusted) {
+                if (s_rtc && s_rtc_trusted && !s_rtc_write_pending) {
                     hw_begin();
                     rtc_refine();
                     hw_end();
@@ -772,7 +825,7 @@ static void clock_task(void *arg)
                 break;
             case REQ_NET:
                 hw_begin();
-                s_net_ok = apply_network(r.a, r.b);
+                s_net_ok = apply_network(r.a, r.b, r.c);
                 hw_end();
                 xSemaphoreGive(s_net_done);
                 break;
@@ -911,8 +964,8 @@ static void sleep_done(int64_t d)
 
 esp_err_t clock_light_sleep(void)
 {
-    if (!s_hw || xSemaphoreTake(s_hw, 0) != pdTRUE) {
-        return ESP_ERR_INVALID_STATE;                /* RTC transaction in progress */
+    if (!s_hw || s_rtc_write_pending || xSemaphoreTake(s_hw, 0) != pdTRUE) {
+        return ESP_ERR_INVALID_STATE;                /* RTC transaction in progress or due (a few seconds) */
     }
     s_asleep = true;
     xSemaphoreGive(s_hw);
@@ -951,7 +1004,7 @@ static void auto_sync_task(void *arg)
      * queues: same service queue. */
     clock_display_wake();
     net_result_t r = net_sync_time_ex(false);          /* saved network only */
-    ESP_LOGI(TAG, "%s sync: %s", s_rtc ? "weekly" : "daily", net_result_text(r));
+    ESP_LOGI(TAG, "daily sync: %s", net_result_text(r));
     if (r != NET_OK && r != NET_OK_OPEN) {
         s_next_auto = mono() + AUTO_RETRY_US;
     }
@@ -971,7 +1024,7 @@ void clock_background(void)
         return;
     }
     s_auto_running = true;
-    if (xTaskCreate(auto_sync_task, "autosync", 6144, NULL, 3, NULL) != pdPASS) {
+    if (xTaskCreate(auto_sync_task, "autosync", 8192, NULL, 3, NULL) != pdPASS) {
         s_auto_running = false;
     }
 }
@@ -1002,58 +1055,16 @@ void clock_cal_reset(void)
     }
 }
 
-/* ---------------------------------------------------------------- network (SNTP) */
+/* ---------------------------------------------------------------- network time */
 
-static portMUX_TYPE s_sntp_mux = portMUX_INITIALIZER_UNLOCKED;
-static SemaphoreHandle_t s_sntp_sem;
-static struct timeval s_sntp_tv;
-static int64_t s_sntp_mono;
-
-/* Replaces ESP-IDF's weak sntp_sync_time() (components/lwip/apps/sntp/sntp.c), which would call
- * settimeofday() itself. Runs in the lwIP thread: record and signal only. */
-void sntp_sync_time(struct timeval *tv)
+bool clock_apply_network(int64_t utc_us, int64_t mono_us, int64_t unc_us)
 {
-    taskENTER_CRITICAL(&s_sntp_mux);
-    s_sntp_tv = *tv;
-    s_sntp_mono = mono();
-    taskEXIT_CRITICAL(&s_sntp_mux);
-    if (s_sntp_sem) {
-        xSemaphoreGive(s_sntp_sem);
-    }
-}
-
-void clock_sntp_arm(void)
-{
-    if (!s_sntp_sem) {
-        s_sntp_sem = xSemaphoreCreateBinary();
-    }
-    xSemaphoreTake(s_sntp_sem, 0);                   /* drop a stale measurement */
-}
-
-bool clock_sntp_wait_sample(int timeout_ms, int64_t *utc_us, int64_t *mono_us)
-{
-    if (!s_sntp_sem || xSemaphoreTake(s_sntp_sem, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
-        return false;
-    }
-    taskENTER_CRITICAL(&s_sntp_mux);
-    *utc_us = (int64_t)s_sntp_tv.tv_sec * SEC_US + s_sntp_tv.tv_usec;
-    *mono_us = s_sntp_mono;
-    taskEXIT_CRITICAL(&s_sntp_mux);
-    return *utc_us / SEC_US >= MIN_UTC_S;
-}
-
-bool clock_sntp_wait_apply(int timeout_ms)
-{
-    int64_t utc, m;
-    if (!clock_sntp_wait_sample(timeout_ms, &utc, &m)) {
-        return false;
-    }
     if (!s_task) {
         return false;
     }
     xSemaphoreTake(s_net_done, 0);
     s_net_ok = false;
-    req_t r = {.type = REQ_NET, .a = utc, .b = m};
+    req_t r = {.type = REQ_NET, .a = utc_us, .b = mono_us, .c = unc_us};
     if (xQueueSend(s_q, &r, pdMS_TO_TICKS(1000)) != pdTRUE) {
         ESP_LOGW(TAG, "clock busy: network time dropped");
         return false;
@@ -1128,7 +1139,7 @@ void clock_summary(char *buf, size_t len)
             break;
         }
     }
-    ADD("\n%s sync %s, auto-calibration %s", s_rtc ? "Weekly" : "Daily", s_auto_on ? "on" : "off", settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT) ? "on" : "off");
+    ADD("\nDaily sync %s, auto-calibration %s", s_auto_on ? "on" : "off", settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT) ? "on" : "off");
 }
 
 void clock_history_dump(void)
@@ -1142,13 +1153,13 @@ void clock_history_dump(void)
                (long)s_rtc_bound_ppb, s_rtc_wr_net);
     }
     printf("CLOCKHIST,utc_s,src,q_before,shown_err_ms,sleep_us,awake_us,raw_err_us,ref_unc_us,fp,val,cal_ppb,"
-           "cal_state_after,promoted,mv,rtc_span_s,rtc_code\n");
+           "cal_state_after,promoted,mv,rtc_span_s,rtc_code,fine\n");
     for (int i = 0; i < s_hist_n; i++) {
         const hist_t *h = &s_hist[i];
-        printf("CLOCKHIST,%lld,%u,%u,%ld,%lld,%lld,%lld,%lld,%08lx,%u,%ld,%u,%u,%d,%ld,%d\n", (long long)h->utc_s,
+        printf("CLOCKHIST,%lld,%u,%u,%ld,%lld,%lld,%lld,%lld,%08lx,%u,%ld,%u,%u,%d,%ld,%d,%u\n", (long long)h->utc_s,
                h->src, h->q_before, (long)h->shown_err_ms, (long long)h->obs.sleep_us, (long long)h->obs.awake_us,
                (long long)h->obs.raw_err_us, (long long)h->obs.ref_unc_us, (unsigned long)h->obs.fingerprint, h->val,
-               (long)h->cal_ppb, h->cal_state, h->promoted, h->mv, (long)h->rtc_span_s, h->rtc_code);
+               (long)h->cal_ppb, h->cal_state, h->promoted, h->mv, (long)h->rtc_span_s, h->rtc_code, h->fine);
     }
     printf("CLOCKHIST,end\n");
     fflush(stdout);

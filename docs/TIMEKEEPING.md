@@ -430,3 +430,49 @@ uncertainty the watch stated. [measured]
 - The 0.17 history is converted at first start; old checks count with code 0.
 - Log: `RTCTRIM` line; `CLOCKHIST` gains `rtc_span_s,rtc_code`; System page: "RTC drift ... trim ...",
   and "Last check" is the RTC's error over its span.
+
+## 0.19: network time measured; a watch learns its own rate (2026-12-27)
+
+**Finding [measured]:** syncs seconds apart disagreed by up to 0.65 s (CLOCKHIST pairs, all three boards:
+2.06 +638 ms after 39 s, 1.75-B -484 ms after 14 s, 1.75C +665 ms after 42 s). Cause [verified in the
+source]: lwIP's SNTP client is built with `SNTP_COMP_ROUNDTRIP=0` in ESP-IDF 5.5.5 and takes the server's
+transmit time as "now" when the reply arrives. The clock was set late by the return trip, which on Wi-Fi in
+modem sleep includes the time the reply waits at the access point. The code claimed +-100 ms for it.
+
+| | 0.18 | 0.19 |
+|---|---|---|
+| Network time | one SNTP reply, as is | `main/ntp.c`: four servers, all four timestamps, shortest round trip, confirmed by a second server; Wi-Fi power save off |
+| Error of a sync [simulated, delays as in the logs] | mean -118 ms, worst -611 ms | mean 0, rms 4 ms, worst 10 ms |
+| Uncertainty of a reference | 100 ms, fixed | half the round trip + the server's own + 1 ms |
+| Sync interval, RTC boards | 7 days | 1 day; 6.5 h until the trim is measured (two checks) |
+| Sync interval, 1.75C | 1 day | 1 day; 1, 2, 4... h until the record is qualified |
+| 1.75C record replaced | after a failed check, fit of up to 8 intervals, at least 3 | at any check where the fit of the last 4 predicts the newest interval better, from the second interval on |
+| Interval that can judge | 2 h asleep | 30 min asleep, if its references place the rate within 40 ppm |
+| Seconds hand | up to 250 ms late | redrawn on the second |
+
+Why the 1.75C learns now: the default (-7480 ppm) is one watch's value, and three other measurements in this
+file differ from it by hundreds of ppm. Simulated units, worst error over two to four weeks of wear with
+Wi-Fi at night [simulated]:
+
+| This unit against the default | 0.18 rule | 0.19 |
+|---|---|---|
+| +15 ppm | 5.7 s | 2.4 s |
+| +600 ppm | 51.7 s | 1.7-2.7 s |
+| -900 ppm | 77.5 s | 4.0 s |
+| -1500 ppm | - | 64 s (the first day away from Wi-Fi, before the first check), then seconds |
+
+Also fixed:
+- Setting by hand moved the open interval along with the minute buttons, so without Wi-Fi an error of more
+  than half a minute between two settings was never learned (+600 ppm unit: about 110 s wrong every two days,
+  for ever; now 5 s after the second setting).
+- An interval more than 5000 ppm off the record is a time zone change or a mistake, not drift, and does not
+  count.
+- RTC boards: a time set by hand was lost if the screen went off within 3 s (the RTC still held the old
+  time). The uncertainty of the time last written is kept and shown.
+- RTC rate bound before a trim: 80 ppm (was 50; the two units measured are at -23 and -36).
+- Intervals between references from before 0.19 count with 0.7 s of uncertainty; RTC checks between them
+  only from 24 h on.
+- The calibration's fingerprint no longer contains the firmware version (`SLEEP_PATH` in `clock.c`).
+
+Policy numbers (window 4, sd at least 25 ppm, one-interval sd 60 ppm) come from a Monte Carlo run with
+the day-to-day wander of runs 1-6 (sd 20 ppm).
