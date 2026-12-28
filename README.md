@@ -132,7 +132,8 @@ Power off is in **Settings > System > Power off** (select twice).
   - Live status: where the time comes from, how accurate it is, the last check against network time.
   - **Sync now**
   - **Time zone**: a region, then a city. Each city shows its time, so the right one is easy to tell.
-  - **Set by hand**: day, hour, minute, then "Seconds :00 now" as another clock passes :00.
+  - **Set by hand**: hour, minute, day and month, up or down by one, and "Seconds :00 now" to select as another
+    clock passes :00.
   - **Daily sync** and **Auto-calibrate**: on by default. **Reset calibration**.
 - **Display**: brightness (20 / 40 / 60 / 80 / 100 %), screen-on time (5 / 10 / 20 / 30 s / always), on while
   charging (default on), battery indicator on/off.

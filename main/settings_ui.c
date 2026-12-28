@@ -15,7 +15,7 @@
  *             ├─ Time ──────┬─ status block (source, accuracy, calibration, last check) - live
  *             │             ├─ Sync now
  *             │             ├─ Time zone ── region ── city (its time is shown), or a fixed UTC offset
- *             │             ├─ Set by hand ── +-1 day / hour / minute, seconds to :00 now
+ *             │             ├─ Set by hand ── +-1 hour / minute, seconds to :00 now, +-1 day / month
  *             │             ├─ Daily sync: On/Off - saved network, screen off or charging
  *             │             ├─ Auto-calibrate: On/Off, Reset calibration (1.75C: sleep clock; RTC boards: RTC trim)
  *             ├─ Display ───┬─ Brightness: 20..100 %
@@ -547,14 +547,48 @@ static void on_shift(lv_event_t *e)
 {
     int minutes = (int)(intptr_t)lv_event_get_user_data(e);
     clock_manual_shift((int64_t)minutes * 60 * 1000000);
-    set_status(minutes % 1440 == 0 ? "Day changed" : minutes % 60 == 0 ? "Hour changed" : "Minute changed");
+    set_status(minutes % 60 == 0 ? "Hour changed" : "Minute changed");
+}
+
+/* The hands stay where they are, also when the clocks change between the two dates. */
+static void shift_days(int days)
+{
+    int64_t d = days * 86400LL, utc;
+    if (clock_utc_us(&utc)) {
+        int64_t s = utc / 1000000;
+        d -= (tz_offset_min(clock_zone(), s + d) - tz_offset_min(clock_zone(), s)) * 60;
+    }
+    clock_manual_shift(d * 1000000);
+}
+
+/* user data: +1 or -1 */
+static void on_day(lv_event_t *e)
+{
+    shift_days((int)(intptr_t)lv_event_get_user_data(e));
+    set_status("Day changed");
+}
+
+/* user data: +1 or -1. The same day of that month, or its last one. A watch that is not set starts with the day
+ * this version was built, which may be long ago: that is what the months are for. */
+static void on_month(lv_event_t *e)
+{
+    int days = 0;
+    struct tm t;
+    if (clock_local(&t)) {
+        int m = t.tm_year * 12 + t.tm_mon + (int)(intptr_t)lv_event_get_user_data(e);
+        int64_t first = tz_days(1900 + m / 12, m % 12 + 1, 1);
+        int len = (int)(tz_days(1900 + (m + 1) / 12, (m + 1) % 12 + 1, 1) - first);
+        days = (int)(first + (t.tm_mday < len ? t.tm_mday : len) - tz_days(1900 + t.tm_year, t.tm_mon + 1, 1) - t.tm_mday);
+    }
+    shift_days(days);
+    set_status("Month changed");
 }
 
 static void on_zero(lv_event_t *e)
 {
     (void)e;
     if (clock_quality() == CLOCK_UNSET) {
-        set_status("Set the day and hour first");
+        set_status("Set the hour and the date first");
         return;
     }
     clock_manual_zero_seconds();
@@ -861,13 +895,14 @@ static void build_settime(void)
     time_details(buf, sizeof(buf));
     s_time_info = label(s_list, buf, &lv_font_montserrat_28, COL_BRASS);
     lv_obj_set_width(s_time_info, lv_pct(100));
-    static const struct { const char *t; int min; } k[] = {
-        {"+1 hour", 60}, {"-1 hour", -60}, {"+1 minute", 1}, {"-1 minute", -1}, {"+1 day", 1440}, {"-1 day", -1440},
+    static const struct { const char *t; lv_event_cb_t cb; int n; } k[] = {
+        {"+1 hour", on_shift, 60}, {"-1 hour", on_shift, -60}, {"+1 minute", on_shift, 1}, {"-1 minute", on_shift, -1},
+        {"Seconds :00 now", on_zero, 0},
+        {"+1 day", on_day, 1}, {"-1 day", on_day, -1}, {"+1 month", on_month, 1}, {"-1 month", on_month, -1},
     };
     for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
-        item(s_list, k[i].t, on_shift, (void *)(intptr_t)k[i].min);
+        item(s_list, k[i].t, k[i].cb, (void *)(intptr_t)k[i].n);
     }
-    item(s_list, "Seconds :00 now", on_zero, NULL);
     item(s_list, "Back", on_to_time, NULL);
     set_status("Select \"Seconds :00 now\" as a reference clock shows :00");
 }

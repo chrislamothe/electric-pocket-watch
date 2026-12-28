@@ -616,3 +616,7 @@ Until 0.19 the watch showed US Pacific time, through newlib's `TZ`. Now `main/tz
 
 Also in 0.20: when the history of 32 references is full, the oldest one shorter than 3 h makes room, not simply the
 oldest. On the 2.06 restarts had pushed out every check from before the battery change that could still be used.
+
+0.20.1: a watch that is not set starts setting by hand from the day its firmware was built. With steps of a day that
+would have taken hundreds of presses on a version a year old, so there are months now. Changing the day or the month
+leaves the hands where they are, also across a clock change.
