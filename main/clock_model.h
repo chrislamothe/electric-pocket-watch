@@ -127,11 +127,11 @@ bool cm_degraded(bool unc_known, int64_t unc_us);
  * direction. So the effect is measured as well (cm_rtc_follows), and a trim that does not do what it
  * should goes back to 0.
  *
- * That rate can change. A 2.06 went from -23 to -79 ppm (-55 with code -6) when its battery was changed: about as
- * much as the chip's other load capacitors would make, and it can come up with those after such a change
- * (clock_rtc.h). 0.19.5 compared the checks before and after it, saw a trim that works backwards, and switched it
- * off. So checks are compared only within one power session of the chip (run), and the newest check says which
- * rate holds now, as soon as one more agrees with it.
+ * That rate can change. A 2.06 went from -23 to -79 ppm (-55 with code -6) when its battery was changed: the chip
+ * had come up with its other load capacitors (CAP_SEL set, clock_rtc.h; Dec 2026). 0.19.5 compared the checks
+ * before and after the change, saw a trim that works backwards, and switched it off. So checks are compared only
+ * within one power session of the chip (run), and the newest check says which rate holds now, as soon as one more
+ * agrees with it.
  */
 #define CM_RTC_STEP_PPB        4069                /* one offset LSB, MODE 1 */
 #define CM_RTC_CODE_MIN        (-64)

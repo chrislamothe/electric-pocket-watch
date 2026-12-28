@@ -9,7 +9,8 @@ files that were tested.
    ("0.19.6 (build abc1234)"): the build run of that commit is the one to release.
 2. On each watch: a Wi-Fi network saved that is in range every night, auto sync and auto-calibrate on.
 3. Wear them for a week without installing anything else.
-4. Send each watch's log (Settings > System > Send log over USB, "Copy all" on the page). It passes when:
+4. Send each watch's log (Settings > System > Send log over USB, "Download Logs" or "Copy all" on the page). It
+   passes when:
    - no `CRASH` line for this version, no boot in `EVLOG` that nobody asked for;
    - at least three `CLOCKHIST` lines with a clock check, each error within what the watch claimed, and
      from the second day under 5 s a day on the 1.75C, 1 s a day on the boards with a clock chip;

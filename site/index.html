@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Electric Pocket Watch</title>
-<!-- Pinned: the "Copy all" button below is added inside this version's Logs view. -->
+<!-- Pinned: the script below changes the buttons of this version's Logs view. -->
 <script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
 <style>
   :root { --bg:#0d0c0a; --card:#17150f; --ink:#efe8d6; --dim:#a89f88; --brass:#c9a04a; --line:#2c281e; }
@@ -162,8 +162,25 @@ document.querySelectorAll('[data-stable]').forEach(async (el) => {
   }
 });
 
-// "Copy all" in the installer's Logs & Console view. The view only offers "Download Logs", which
-// also resets the watch; this copies everything the console has received without touching it.
+// The installer's Logs & Console view offers one button, "Download Logs", which saves the text and then restarts
+// the watch. Here it only saves, under a name that says which watch, version and time, and there is "Copy all".
+function logName(text) {
+  const v = [...text.matchAll(/SYSTEM,version,[^,]*,([\w.]+),board=([\w.]+)/g)].pop();
+  const t = new Date();
+  const [mon, day, h, min] = [t.getMonth() + 1, t.getDate(), t.getHours(), t.getMinutes()].map((n) => String(n).padStart(2, '0'));
+  return `watch-log-${v ? `${v[2]}-v${v[1]}-` : ''}${t.getFullYear()}-${mon}-${day}-${h}${min}.txt`;
+}
+
+function saveText(text, host) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  a.download = logName(text);
+  host.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
 function copyText(text, host) {
   if (navigator.clipboard && navigator.clipboard.writeText) {
     return navigator.clipboard.writeText(text);
@@ -179,10 +196,17 @@ function copyText(text, host) {
   return ok ? Promise.resolve() : Promise.reject(new Error('copy failed'));
 }
 
-function addCopyButton(root) {
+function changeLogsView(root) {
   const con = root.querySelector('ewt-console');
   const actions = con && root.querySelector('div[slot="actions"]');
   if (!actions || actions.querySelector('.epw-copy')) return;
+  const save = [...actions.querySelectorAll('ew-text-button')].find((b) => b.textContent.trim() === 'Download Logs');
+  if (save) {
+    save.addEventListener('click', (e) => {
+      e.stopImmediatePropagation();                 // the installer's own handler, with the restart
+      saveText(con.logs(), actions);
+    }, true);
+  }
   const btn = document.createElement('ew-text-button');
   btn.className = 'epw-copy';
   btn.textContent = 'Copy all';
@@ -204,8 +228,8 @@ function addCopyButton(root) {
 function hookDialog(dialog) {
   const root = dialog.shadowRoot;
   if (!root) return;
-  new MutationObserver(() => addCopyButton(root)).observe(root, { childList: true, subtree: true });
-  addCopyButton(root);
+  new MutationObserver(() => changeLogsView(root)).observe(root, { childList: true, subtree: true });
+  changeLogsView(root);
 }
 new MutationObserver((records) => {
   for (const r of records) {

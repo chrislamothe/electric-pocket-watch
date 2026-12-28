@@ -551,21 +551,22 @@ The battery was changed on Dec 14 and Dec 21. 4.75 s a day instead of the 0.1 s 
 was 0: -23 ppm had become -55, though the trim should have made it +1. "The chip does not follow its trim": trim
 off at 03:55.
 
-**What changed the rate** is not proven. The best candidate is a register, CAP_SEL in Control_1 (00h). It switches the
-chip's load capacitors from 7 pF to 12.5 pF:
+**What changed the rate: a register.** 0.19.6 found CAP_SEL in Control_1 (00h) set at its first start on this watch
+(`RTCREG ... last=cap_sel ... found=01...`) [measured, 0.19.6 log]. The bit switches the chip's load capacitors from
+7 pF to 12.5 pF:
 
 - That slows a 32 kHz crystal by some 40 to 100 ppm [inferred from typical crystal data]; the step here is 56 ppm.
   Waveshare's own driver selects 12.5 pF and sets an offset of -13 steps to go with it, +56 ppm [verified,
   waveshare/pcf85063a 2.1.0].
-- According to the data sheet some chips, with a low probability, come up with corrupted registers when their supply
-  comes back before it has fallen to zero; they then need a software reset [verified, NXP PCF85063A, "Software
-  reset"; the Linux driver sends it since 2025]. The supply falls slowly, because the chip hardly draws current
-  [inferred], so a quick battery change is such a case.
-- Our driver never sent that reset, and wrote Control_1 back as it had found it. That also holds for a new board, where
-  the factory firmware may have left the chip at 12.5 pF.
+- The last two checks before the register was put right, both without trim, show the same rate: -77.7 ppm over 4.2 h
+  and -77.5 ppm over 0.9 h. So the chip does follow its trim (-6 made it +23 ppm faster; the register says +24).
 
-The other candidate is the crystal itself. Two more would explain the numbers (a chip that ignores its trim, or one
-that works backwards), but the 1.75-B's chip does neither.
+How the bit got set is not known. According to the data sheet some chips, with a low probability, come up with
+corrupted registers when their supply comes back before it has fallen to zero; they then need a software reset
+[verified, NXP PCF85063A, "Software reset"; the Linux driver sends it since 2025]. The supply falls slowly, because
+the chip hardly draws current [inferred], so a quick battery change is such a case. Our driver never sent that reset,
+and wrote Control_1 back as it had found it. That also holds for a new board, where the factory firmware may have left
+the chip at 12.5 pF.
 
 What 0.19.6 does about it:
 
@@ -582,17 +583,17 @@ What 0.19.6 does about it:
 - Checks count from 3 h on (it was 6 h), if both ends of a short one are good enough for 10 ppm.
 - Log: `RTCREG` with the registers now, and as they were found at the last start with anything to put right.
 
-The log replayed in the full simulation, 0.19.6 put on the watch where the log ends [simulated]:
+The 0.19.5 log replayed in the full simulation, before the cause was known, 0.19.6 put on the watch where the log
+ends [simulated]:
 
 | If the cause is | Then | Error a day afterwards |
 |---|---|---|
-| CAP_SEL | put right at the first start, trim -6 after one check | 0.1 s |
+| CAP_SEL (it was) | put right at the first start, trim -6 after one or two checks | 0.1 s |
 | the crystal | trim -20 at the first check | 0.2 s |
 | a chip that ignores its trim | trim stays 0 | 4.7 s |
 | a chip whose trim works backwards | trim 0 after two checks | 2.7 s |
 
-In the last two cases the watch would have to correct the rate itself. That is not built: nothing speaks for them
-yet, and the first check of the 2.06 on 0.19.6 will tell.
+In the last two cases the watch would have to correct the rate itself. That is not built: no chip here does either.
 
 The learning loop as in 0.19.3 [simulated, `test_rtc_loop`]: a crystal that changes once now costs 0.21 s a day
 (it was 0.25), also when the chip lost its power at that moment; the other cases are unchanged. Battery changes that
