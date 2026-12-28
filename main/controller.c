@@ -48,11 +48,16 @@ static void power_off_empty(int rest_mv)
 {
     ESP_LOGW(TAG, "battery empty (%d mV at rest): powering off", rest_mv);
     battlog_sample("empty");
-    if (s_lvgl_paused) {
+    bool dark = s_lvgl_paused;                       /* found with the screen off, or by the BOOT press that wakes it */
+    lowpower_screen_on();                            /* nothing to do unless the panel is in deep standby */
+    if (dark) {
         esp_lv_adapter_resume();
         s_lvgl_paused = false;
     }
     splash_message("Battery empty", "Charge to turn on");
+    if (dark) {
+        lowpower_screen_show();
+    }
     vTaskDelay(pdMS_TO_TICKS(3000));
     set_brightness(0);
     axp_power_off();

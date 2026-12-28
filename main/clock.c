@@ -254,11 +254,10 @@ static void publish(int64_t utc, int64_t m, int64_t unc, bool known, clock_quali
     mirror();
 }
 
-/* RTC uncertainty now: that of the time last written, plus the rate bound (measured, or
- * CM_RTC_UNTRIMMED_PPB) since then. */
-static int64_t rtc_unc(bool *known)
+/* RTC uncertainty at now_s (the time just read from it): that of the time last written, plus the rate
+ * bound (measured, or CM_RTC_UNTRIMMED_PPB) since then. */
+static int64_t rtc_unc(int64_t now_s, bool *known)
 {
-    int64_t now_s = now_est() / SEC_US;
     *known = s_rtc_wr_s > 0 && now_s >= s_rtc_wr_s && s_rtc_wr_ms >= 0;
     return *known ? s_rtc_wr_ms * 1000LL + cm_elapsed_unc_us((now_s - s_rtc_wr_s) * SEC_US) * s_rtc_bound_ppb / CM_AWAKE_PPB : 0;
 }
@@ -640,7 +639,7 @@ static void rtc_wake_coarse(void)
         return;
     }
     bool known;
-    int64_t unc = rtc_unc(&known);
+    int64_t unc = rtc_unc(r, &known);
     int64_t m = mono(), est = est_at(m), lo = r * SEC_US;
     if (est >= lo - 20000 && est < lo + 1020000) {
         /* The corrected bridge agrees with the RTC second: keep its fraction. */
@@ -672,7 +671,7 @@ static void rtc_refine(void)
     s_rtc_last = PCF_OK;
     s_refines++;
     bool known;
-    int64_t unc = rtc_unc(&known) + win / 2 + 1;
+    int64_t unc = rtc_unc(r, &known) + win / 2 + 1;
     int64_t utc = r * SEC_US, shift = utc - est_at(m);
     clock_source_t src = (s_a.src == CLOCK_SRC_NETWORK || s_a.src == CLOCK_SRC_MANUAL) && llabs(shift) < 2 * SEC_US
                              ? s_a.src : CLOCK_SRC_RTC;
@@ -902,7 +901,7 @@ void clock_init(i2c_master_bus_handle_t bus)
         if (st == PCF_OK) {
             s_rtc_trusted = true;
             bool known;
-            int64_t unc = rtc_unc(&known) + win / 2 + 1;
+            int64_t unc = rtc_unc(r, &known) + win / 2 + 1;
             s_ref.ok = true;
             s_ref.utc = r * SEC_US;
             s_ref.mono = m;

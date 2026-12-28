@@ -3,7 +3,6 @@ managed_components/
 sdkconfig
 sdkconfig.old
 *.pyc
-dependencies.*.lock
 build-*/
 tests/host/test_clock_model
 tests/host/test_faces_fav

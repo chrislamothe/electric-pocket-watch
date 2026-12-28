@@ -47,9 +47,9 @@ jobs:
           ls -l firmware-$BOARD.bin
           echo "== resolved component versions =="
           grep -E "^  [a-z].*:$|^    version:" dependencies.$BOARD.lock | paste - - | head -40
-          # Once, to commit the lock files: their text as annotations, readable through the API.
-          L=$(gzip -9nc dependencies.$BOARD.lock | base64 -w0)
-          for ((i = 0; i < ${#L}; i += 3800)); do echo "::notice title=lock-$BOARD-$((i / 3800))::${L:i:3800}"; done
+          # The lock files are committed. If this build needed other versions, say so.
+          git diff --exit-code --stat -- dependencies.$BOARD.lock ||
+            echo "::warning title=Component versions changed::dependencies.$BOARD.lock is not what the build used"
 
       - name: Upload firmware
         uses: actions/upload-artifact@v7
@@ -70,7 +70,7 @@ jobs:
 
   stable:
     # What the page's stable buttons install, named in site/stable.txt:
-    #   v0.19.0 0.19.0 RUN_ID 175c 175 206   the files that build run made and that were worn on the
+    #   v0.19.1 0.19.1 RUN_ID 175c 175 206   the files that build run made and that were worn on the
     #                                        watches. Kept in a GitHub release (made here the first
     #                                        time, see docs/RELEASING.md) and never rebuilt.
     #   stable-0.8.7 0.8.7 rebuild 175c      from before there were releases: rebuilt from that ref.

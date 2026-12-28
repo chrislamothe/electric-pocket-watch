@@ -161,7 +161,8 @@ idf.py -B build-206 -D BOARD=206 build
 idf.py -B build-206 -p COM3 flash monitor
 ```
 
-Each board has its own component lock file (`dependencies.<id>.lock`). CI
+Each board has its own component lock file (`dependencies.<id>.lock`), so every build uses the same
+component versions. To update them, delete the file and build. CI
 (`.github/workflows/build.yml`) runs the host tests, builds all three boards in the
 `espressif/idf:v5.5.5` container, prints the key `sdkconfig` values so an option that gets ignored is
 visible, and uploads the merged binaries. On `main` it also publishes `site/` to GitHub Pages (ESP Web
@@ -239,7 +240,8 @@ docs/               timekeeping measurements and design, making a version stable
   to empty on 0.16; the 1.75-B (1000 mAh) used 31 % in 7.7 days on 0.17; the 2.06 ran 5.2 days on 0.17 with
   a 500 mAh cell in place of its own 400 mAh one. With the screen always on, about 6 hours (1.75C). The
   percentage comes from a voltage curve measured on the 1.75C's cell, so expect a few points of error on
-  the other boards. Below 3.35 V the watch powers itself off; USB or PWR turns it on again.
+  the other boards. Below 3.35 V the watch shows "Battery empty" and powers itself off; USB or
+  PWR turns it on again.
 - **Time zone**: US Pacific only.
 - **USB while asleep**: no board can be woken by the cable. The watch looks for it once a minute (every
   30 s on the 1.75C); BOOT wakes it at once.
