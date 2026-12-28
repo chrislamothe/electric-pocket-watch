@@ -121,6 +121,11 @@ bool cm_degraded(bool unc_known, int64_t unc_us);
  *
  * Rates here are the RTC's own rate (no trim) in ppb, + = fast. An interval measured with trim code c
  * observed err/span = rate - c x step, so rate = err/span + c x step.
+ *
+ * On a 1.75-B the trim held: code -9, +0.4 s after 6.3 days (Dec 2026), 19 s without it. The learning trusts
+ * the register, though: on a chip that did not follow it, every check would ask for more trim in the wrong
+ * direction. So the effect is measured as well (cm_rtc_follows), and a trim that does not do what it
+ * should goes back to 0.
  */
 #define CM_RTC_STEP_PPB        4069                /* one offset LSB, MODE 1 */
 #define CM_RTC_CODE_MIN        (-64)
@@ -132,7 +137,9 @@ bool cm_degraded(bool unc_known, int64_t unc_us);
 #define CM_RTC_OUTLIER_PPB     15000               /* from the median: interrupted interval, not drift */
 #define CM_RTC_MAX_PPB         200000              /* larger is a fault, not a crystal */
 #define CM_RTC_UNTRIMMED_PPB   80000               /* rate bound before a fit: two units measured, -23 and -36 ppm */
-#define CM_RTC_MIN_BOUND_PPB   5000                /* never claim better than 5 ppm */
+#define CM_RTC_MIN_BOUND_PPB   5000                /* what a crystal does with the temperature */
+#define CM_RTC_JUDGE_PPB       16000               /* a trim step smaller than this (4 codes) shows nothing */
+#define CM_RTC_NEAR            4                   /* neighbours that each check is compared with */
 
 typedef struct {
     int64_t span_s;            /* since the RTC was written from the network */
@@ -144,9 +151,29 @@ typedef struct {
  * first), outliers dropped. Needs two intervals and CM_RTC_MIN_TOTAL_S. *used = intervals kept. */
 bool cm_rtc_fit(const cm_rtc_obs_t *obs, int n, int32_t *rate_ppb, int32_t *sd_ppb, int *used);
 
+/* Does the RTC follow its offset register? Each check is compared with the few before it that were made at a
+ * clearly different code: the rate must have moved at least half as far as the register says. False when
+ * three quarters of the comparisons fail, over two checks or more: one bad check decides nothing. */
+bool cm_rtc_follows(const cm_rtc_obs_t *obs, int n);
+
+/* All of it together: what the checks say, and the trim to use from here on. */
+typedef struct {
+    bool ok;                   /* rate_ppb and sd_ppb are valid (cm_rtc_fit) */
+    bool follows;              /* cm_rtc_follows; if not, only checks without trim count and code is 0 */
+    bool newest_ok;            /* the newest interval agrees with the rate. If not - lost time, a changed
+                                * crystal, a trim without effect - check again soon */
+    int32_t newest_ppb;        /* the RTC's own rate by that interval alone */
+    int32_t rate_ppb, sd_ppb;
+    int used;
+    int code;                  /* valid when ok, or when the RTC does not follow */
+} cm_rtc_state_t;
+cm_rtc_state_t cm_rtc_judge(const cm_rtc_obs_t *obs, int n);
+
 /* Trim code that cancels rate_ppb (nearest step, clamped). */
 int cm_rtc_code(int32_t rate_ppb);
 
-/* Rate bound for the time the RTC keeps with code applied: the residual rate plus 2 sd, at least
- * CM_RTC_MIN_BOUND_PPB; CM_RTC_UNTRIMMED_PPB without a fit. */
+/* Rate bound for the time the RTC keeps with code applied: the residual rate plus 2 sd or
+ * CM_RTC_MIN_BOUND_PPB, whichever is more; CM_RTC_UNTRIMMED_PPB without a fit. */
 int32_t cm_rtc_bound_ppb(bool fitted, int32_t rate_ppb, int32_t sd_ppb, int code);
+/* The same from all that is known: no better than the newest interval while that one does not fit. */
+int32_t cm_rtc_state_bound_ppb(const cm_rtc_state_t *s, int code);

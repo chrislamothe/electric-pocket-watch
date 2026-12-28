@@ -91,11 +91,8 @@ static uint32_t s_rtc_failures, s_conflicts, s_refines;
 static int s_rtc_code;                          /* wanted (NVS "rtc_code") */
 static bool s_rtc_code_ok;                      /* register read back with it */
 static bool s_rtc_wr_net = true;                /* last verified write was network time (NVS "rtc_wnet") */
-static struct {
-    bool ok;
-    int32_t rate, sd;
-    int used;
-} s_rtc_fit;
+static cm_rtc_state_t s_rtc_fit = {.follows = true};    /* what the checks say (cm_rtc_judge) */
+static int s_rtc_soon;                          /* checks still wanted early, to see what a new trim did */
 static volatile int32_t s_rtc_bound_ppb = CM_RTC_UNTRIMMED_PPB;
 
 static struct {
@@ -452,10 +449,10 @@ static void rtc_fit_refresh(void)
             n++;
         }
     }
-    s_rtc_fit.ok = cm_rtc_fit(o, n, &s_rtc_fit.rate, &s_rtc_fit.sd, &s_rtc_fit.used);
-    int32_t b = cm_rtc_bound_ppb(s_rtc_fit.ok, s_rtc_fit.rate, s_rtc_fit.sd, s_rtc_code);
+    s_rtc_fit = cm_rtc_judge(o, n);
+    int32_t b = cm_rtc_state_bound_ppb(&s_rtc_fit, s_rtc_code);
     if (!s_rtc_code_ok) {                                   /* the chip may hold another code (0 after power loss) */
-        int32_t b0 = cm_rtc_bound_ppb(s_rtc_fit.ok, s_rtc_fit.rate, s_rtc_fit.sd, 0);
+        int32_t b0 = cm_rtc_state_bound_ppb(&s_rtc_fit, 0);
         b = b > b0 ? b : b0;
         b = b > CM_RTC_UNTRIMMED_PPB ? b : CM_RTC_UNTRIMMED_PPB;
     }
@@ -489,21 +486,29 @@ static void rtc_code_save(void)
     }
 }
 
-/* After a network check: refit, and change the trim when the nearest code changed. The new code
- * applies from the RTC write that check just made, so every later interval has one code. */
+/* After a network check: refit, and change the trim when the nearest code changed (0 when the RTC does not
+ * follow the register). The new code applies from the RTC write that check just made, so every later
+ * interval has one code. */
 static void rtc_trim_update(void)
 {
     rtc_fit_refresh();
-    if (!s_rtc_fit.ok || !settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT)) {
+    if ((s_rtc_fit.follows && !s_rtc_fit.ok) || !settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT)) {
         return;
     }
-    int want = cm_rtc_code(s_rtc_fit.rate);
+    int want = s_rtc_fit.code;
     if (want == s_rtc_code) {
         return;
     }
-    ESP_LOGI(TAG, "RTC runs %+.1f ppm (sd %.1f, %d checks): trim %+d -> %+d", s_rtc_fit.rate / 1000.0,
-             s_rtc_fit.sd / 1000.0, s_rtc_fit.used, s_rtc_code, want);
-    evlog_add("rtctrim", "", want, s_rtc_fit.rate / 1000);
+    if (s_rtc_fit.follows) {
+        ESP_LOGI(TAG, "RTC runs %+.1f ppm (sd %.1f, %d checks): trim %+d -> %+d", s_rtc_fit.rate_ppb / 1000.0,
+                 s_rtc_fit.sd_ppb / 1000.0, s_rtc_fit.used, s_rtc_code, want);
+    } else {
+        ESP_LOGW(TAG, "the RTC does not follow its trim register: trim %+d -> 0", s_rtc_code);
+    }
+    evlog_add("rtctrim", s_rtc_fit.follows ? "" : "off", want, s_rtc_fit.rate_ppb / 1000);
+    if (abs(want - s_rtc_code) > 1) {
+        s_rtc_soon = 2;
+    }
     s_rtc_code = want;
     rtc_code_save();
     rtc_trim_ensure();
@@ -621,7 +626,10 @@ static void take_reference(int64_t utc, int64_t m, int64_t unc, clock_source_t s
     hist_add(&h);
     evlog_add(src == CLOCK_SRC_NETWORK ? "net_ref" : "man_ref", v == CM_VAL_PASS ? "pass" : v == CM_VAL_FAIL ? "FAIL" : "-",
               h.shown_err_ms, (int32_t)(h.obs.sleep_us / SEC_US));
-    if (q_before != CLOCK_UNSET) {
+    if (q_before != CLOCK_UNSET && h.rtc_span_s) {
+        ESP_LOGI(TAG, "%s reference: the clock showed %+.3f s, after %.1f h on the RTC with trim %+d",
+                 src == CLOCK_SRC_NETWORK ? "network" : "manual", shown / 1e6, h.rtc_span_s / 3600.0, h.rtc_code);
+    } else if (q_before != CLOCK_UNSET) {
         ESP_LOGI(TAG, "%s reference: the clock showed %+.3f s (%.1f h since the last reference, %.1f h asleep)%s",
                  src == CLOCK_SRC_NETWORK ? "network" : "manual", shown / 1e6,
                  (h.obs.sleep_us + h.obs.awake_us) / 3.6e9,
@@ -687,11 +695,13 @@ static void rtc_refine(void)
 }
 
 /* Daily; sooner while the watch is still learning its own rate: after 1, 2, 4... hours on the 1.75C, after
- * 6.5 h (long enough for a trim check, CM_RTC_MIN_SPAN_S) on RTC boards. last_us: the interval that this sync closed. */
+ * 6.5 h (long enough for a trim check, CM_RTC_MIN_SPAN_S) on RTC boards, there also twice after a new trim
+ * and after a check that does not fit the others (lost time, or a real change?). last_us: the interval that
+ * this sync closed. */
 static int64_t next_sync_in(int64_t last_us)
 {
     if (s_rtc) {
-        return s_rtc_fit.ok ? AUTO_SYNC_US : 13 * HOUR_US / 2;
+        return s_rtc_fit.ok && s_rtc_fit.newest_ok && !s_rtc_soon ? AUTO_SYNC_US : 13 * HOUR_US / 2;
     }
     if (s_cal.state == CM_CAL_QUALIFIED) {
         return AUTO_SYNC_US;
@@ -730,6 +740,9 @@ static bool apply_network(int64_t utc, int64_t m, int64_t unc)
     take_reference(utc, m, unc, CLOCK_SRC_NETWORK, true, &iv);
     s_mono_net = m;
     if (s_rtc) {
+        if (s_rtc_soon && iv.span_s >= CM_RTC_MIN_SPAN_S) {
+            s_rtc_soon--;
+        }
         rtc_write_now(true);
         if (s_rtc_write == PCF_OK) {
             rtc_trim_update();
@@ -961,6 +974,17 @@ static void sleep_done(int64_t d)
     }
 }
 
+void clock_rtc_hold(bool hold)
+{
+    static bool held;
+    if (s_hw && hold && !held) {
+        held = xSemaphoreTake(s_hw, pdMS_TO_TICKS(4000)) == pdTRUE;     /* an RTC write takes up to 2.5 s */
+    } else if (held && !hold) {
+        held = false;
+        xSemaphoreGive(s_hw);
+    }
+}
+
 esp_err_t clock_light_sleep(void)
 {
     if (!s_hw || s_rtc_write_pending || xSemaphoreTake(s_hw, 0) != pdTRUE) {
@@ -1118,8 +1142,8 @@ void clock_summary(char *buf, size_t len)
             ADD("\nRTC failures %lu, conflicts %lu", (unsigned long)s_rtc_failures, (unsigned long)s_conflicts);
         }
         if (s_rtc_fit.ok) {
-            ADD("\nRTC drift %+.1f ppm (%d checks), trim %+d%s", s_rtc_fit.rate / 1000.0, s_rtc_fit.used, s_rtc_code,
-                s_rtc_code_ok ? "" : " not set");
+            ADD("\nRTC drift %+.1f ppm (%d checks), trim %+d%s", s_rtc_fit.rate_ppb / 1000.0, s_rtc_fit.used,
+                s_rtc_code, !s_rtc_code_ok ? " not set" : s_rtc_fit.follows ? "" : ": the chip does not follow it");
         } else {
             ADD("\nRTC drift not measured yet, trim %+d%s", s_rtc_code, s_rtc_code_ok ? "" : " not set");
         }
@@ -1147,9 +1171,10 @@ void clock_history_dump(void)
            (unsigned long)s_cal.fingerprint, s_cal.state, s_cal.source, (long)s_cal.err_ppb, (long)s_cal.sd_ppb,
            s_cal.passes, BOARD_SHORT, s_rtc);
     if (s_rtc) {
-        printf("RTCTRIM,code=%d,set=%d,fit=%d,rate_ppb=%ld,sd_ppb=%ld,checks=%d,bound_ppb=%ld,last_write_net=%d\n",
-               s_rtc_code, s_rtc_code_ok, s_rtc_fit.ok, (long)s_rtc_fit.rate, (long)s_rtc_fit.sd, s_rtc_fit.used,
-               (long)s_rtc_bound_ppb, s_rtc_wr_net);
+        printf("RTCTRIM,code=%d,set=%d,fit=%d,rate_ppb=%ld,sd_ppb=%ld,checks=%d,bound_ppb=%ld,last_write_net=%d,"
+               "follows=%d,newest_ok=%d\n",
+               s_rtc_code, s_rtc_code_ok, s_rtc_fit.ok, (long)s_rtc_fit.rate_ppb, (long)s_rtc_fit.sd_ppb,
+               s_rtc_fit.used, (long)s_rtc_bound_ppb, s_rtc_wr_net, s_rtc_fit.follows, s_rtc_fit.newest_ok);
     }
     printf("CLOCKHIST,utc_s,src,q_before,shown_err_ms,sleep_us,awake_us,raw_err_us,ref_unc_us,fp,val,cal_ppb,"
            "cal_state_after,promoted,mv,rtc_span_s,rtc_code,fine\n");

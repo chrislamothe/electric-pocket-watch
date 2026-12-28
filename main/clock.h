@@ -34,7 +34,8 @@
  * the record and kept in a history (NVS, 32 entries). Two passes qualify the record; until then the
  * uncertainty is unknown, shown on Settings > Time (not on the faces). Auto-calibration ("Auto-calibrate"
  * setting, on by default) replaces the record with a fit of the last intervals whenever that fit
- * predicts the newest interval better (held-out test). On RTC boards it sets the RTC's trim instead.
+ * predicts the newest interval better (held-out test). On RTC boards it sets the RTC's trim instead, and
+ * takes it back if the chip turns out not to follow it.
  *
  * BACKGROUND SYNC. "Daily sync" setting, on by default, every board: saved network only (never open
  * networks), only with the screen off or dimmed on the charger; more often at first, until the watch
@@ -75,6 +76,10 @@ void clock_display_wake(void);
 /* Light sleep with the wake sources already configured. ESP_ERR_INVALID_STATE (not slept) while a
  * clock transaction runs or is due; otherwise the result of esp_light_sleep_start(). */
 esp_err_t clock_light_sleep(void);
+/* Before the power is cut (true): waits for a transaction with the RTC chip to end and lets no new one start.
+ * The RTC runs on: cut off in the middle of an access it would hold its counters, in the middle of a write
+ * it would stay stopped. False: the power stayed on after all. Same task for both calls. */
+void clock_rtc_hold(bool hold);
 /* Longest light sleep the clock allows from now (sleep cap, scheduled sync). The caller must run
  * clock_background() after each wake: an overdue sync that never starts caps every sleep at zero. */
 uint64_t clock_us_until_due(void);

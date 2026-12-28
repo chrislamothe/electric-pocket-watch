@@ -60,6 +60,7 @@ static void power_off_empty(int rest_mv)
     }
     vTaskDelay(pdMS_TO_TICKS(3000));
     set_brightness(0);
+    clock_rtc_hold(true);                            /* the RTC keeps running: no access cut in half */
     axp_power_off();
     vTaskDelay(pdMS_TO_TICKS(1000));
     /* Still running: the PMIC ignored the command. Sleep until a button rather than drain further. */
@@ -254,8 +255,10 @@ static void power_off_now(void)
     battlog_sample("off");
     vTaskDelay(pdMS_TO_TICKS(1000));
     set_brightness(0);
+    clock_rtc_hold(true);                            /* the RTC keeps running: no access cut in half */
     axp_power_off();
     vTaskDelay(pdMS_TO_TICKS(1000));
+    clock_rtc_hold(false);
     ESP_LOGE(TAG, "PMIC power-off failed");
     faces_show_status("Power-off failed", 3000);
     set_brightness(s_bright);

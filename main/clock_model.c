@@ -255,17 +255,30 @@ static double sqrt_pos(double v)
     return r;
 }
 
-bool cm_rtc_fit(const cm_rtc_obs_t *obs, int n, int32_t *rate_ppb, int32_t *sd_ppb, int *used)
+/* Long enough to say something, at a known code (without_trim: only at code 0). */
+static bool rtc_usable(const cm_rtc_obs_t *o, bool without_trim)
+{
+    return o->span_s >= CM_RTC_MIN_SPAN_S &&
+           (without_trim ? o->code == 0 : o->code >= CM_RTC_CODE_MIN && o->code <= CM_RTC_CODE_MAX);
+}
+
+static double rtc_seen(const cm_rtc_obs_t *o)       /* ppb, as it ran with the trim in effect */
+{
+    return (double)o->err_us * 1000.0 / (double)o->span_s;
+}
+
+static double dist(double a, double b) { return a > b ? a - b : b - a; }
+
+static bool rtc_fit(const cm_rtc_obs_t *obs, int n, bool without_trim, int32_t *rate_ppb, int32_t *sd_ppb, int *used)
 {
     double rate[CM_RTC_FIT_MAX], span[CM_RTC_FIT_MAX];
     int k = 0;
     for (int i = n - 1; i >= 0 && k < CM_RTC_FIT_MAX; i--) {
         const cm_rtc_obs_t *o = &obs[i];
-        if (o->span_s < CM_RTC_MIN_SPAN_S || o->code == CM_RTC_CODE_UNKNOWN || o->code < CM_RTC_CODE_MIN ||
-            o->code > CM_RTC_CODE_MAX) {
+        if (!rtc_usable(o, without_trim)) {
             continue;
         }
-        double r = (double)o->err_us * 1000.0 / (double)o->span_s + (double)o->code * CM_RTC_STEP_PPB;
+        double r = rtc_seen(o) + (double)o->code * CM_RTC_STEP_PPB;
         if (r <= -CM_RTC_MAX_PPB || r >= CM_RTC_MAX_PPB) {
             continue;
         }
@@ -319,6 +332,59 @@ bool cm_rtc_fit(const cm_rtc_obs_t *obs, int n, int32_t *rate_ppb, int32_t *sd_p
     return true;
 }
 
+bool cm_rtc_fit(const cm_rtc_obs_t *obs, int n, int32_t *rate_ppb, int32_t *sd_ppb, int *used)
+{
+    return rtc_fit(obs, n, false, rate_ppb, sd_ppb, used);
+}
+
+bool cm_rtc_follows(const cm_rtc_obs_t *obs, int n)
+{
+    int good = 0, bad = 0, checks = 0;
+    for (int i = n - 1; i > 0; i--) {
+        if (!rtc_usable(&obs[i], false)) {
+            continue;
+        }
+        int near = 0;
+        for (int j = i - 1; j >= 0 && near < CM_RTC_NEAR; j--) {
+            if (!rtc_usable(&obs[j], false)) {
+                continue;
+            }
+            double expect = (double)(obs[j].code - obs[i].code) * CM_RTC_STEP_PPB;     /* a larger code: slower */
+            if (dist(expect, 0) < CM_RTC_JUDGE_PPB) {
+                continue;
+            }
+            double part = (rtc_seen(&obs[i]) - rtc_seen(&obs[j])) / expect;            /* 1 = as documented */
+            if (dist(part, 0) > 1.6) {
+                continue;                       /* no trim does that, not even one that works backwards: lost time */
+            }
+            near++;
+            if (part > 0.5) {
+                good++;
+            } else {
+                bad++;
+            }
+        }
+        checks += near > 0;
+    }
+    return checks < 2 || bad < 3 * good;
+}
+
+cm_rtc_state_t cm_rtc_judge(const cm_rtc_obs_t *obs, int n)
+{
+    cm_rtc_state_t s = {.follows = cm_rtc_follows(obs, n)};
+    s.ok = rtc_fit(obs, n, !s.follows, &s.rate_ppb, &s.sd_ppb, &s.used);
+    for (int i = n - 1; s.ok && i >= 0; i--) {
+        if (rtc_usable(&obs[i], !s.follows)) {
+            double r = rtc_seen(&obs[i]) + (double)obs[i].code * CM_RTC_STEP_PPB;
+            s.newest_ok = dist(r, s.rate_ppb) <= CM_RTC_OUTLIER_PPB;
+            s.newest_ppb = r > CM_RTC_MAX_PPB ? CM_RTC_MAX_PPB : r < -CM_RTC_MAX_PPB ? -CM_RTC_MAX_PPB : (int32_t)r;
+            break;
+        }
+    }
+    s.code = s.ok && s.follows ? cm_rtc_code(s.rate_ppb) : 0;
+    return s;
+}
+
 int cm_rtc_code(int32_t rate_ppb)
 {
     int64_t r = rate_ppb;
@@ -341,12 +407,17 @@ int32_t cm_rtc_bound_ppb(bool fitted, int32_t rate_ppb, int32_t sd_ppb, int code
     if (resid < 0) {
         resid = -resid;
     }
-    int64_t b = resid + 2LL * (sd_ppb > 0 ? sd_ppb : 0);
-    if (b < CM_RTC_MIN_BOUND_PPB) {
-        b = CM_RTC_MIN_BOUND_PPB;
-    }
+    int64_t sd2 = 2LL * sd_ppb;
+    int64_t b = resid + (sd2 > CM_RTC_MIN_BOUND_PPB ? sd2 : CM_RTC_MIN_BOUND_PPB);
     if (b > CM_RTC_MAX_PPB) {
         b = CM_RTC_MAX_PPB;
     }
     return (int32_t)b;
+}
+
+int32_t cm_rtc_state_bound_ppb(const cm_rtc_state_t *s, int code)
+{
+    int32_t b = cm_rtc_bound_ppb(s->ok, s->rate_ppb, s->sd_ppb, code);
+    int32_t newest = s->ok && !s->newest_ok ? cm_rtc_bound_ppb(true, s->newest_ppb, s->sd_ppb, code) : 0;
+    return b > newest ? b : newest;
 }

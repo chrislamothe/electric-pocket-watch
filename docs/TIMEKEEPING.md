@@ -481,3 +481,54 @@ Also fixed:
 
 Policy numbers (window 4, sd at least 25 ppm, one-interval sd 60 ppm) come from a Monte Carlo run with
 the day-to-day wander of runs 1-6 (sd 20 ppm).
+
+## 0.19.3: what the trim did on two watches, and a check that it works (2026-12-27)
+
+First checks with the 0.18 trim, each after about six days without a sync [measured, 0.18.0 logs]:
+
+| Board | Trim | Span | Error | At the rate before the trim |
+|---|---|---|---|---|
+| 1.75-B | -9 | 150.7 h | +0.39 s | -19 s |
+| 2.06 | -6 | 146.4 h | -29.05 s | -12 s |
+
+The 1.75-B settles that the offset register works as the data sheet says: 19 s would have been lost, 0.4 s were
+gained. The 2.06 lost about 30 s that neither its known rate nor the trim explains. It is the first interval
+with a new battery. Two explanations are left, **neither proven**:
+
+- Time lost at one moment. Against the sleep timer the RTC ran at its old rate for the first 42 h (+5 ppm; +24
+  expected from the trim, -33 if it had run slow all along; the method scatters by about 25 ppm). After that
+  come 89 h untouched, a flat battery, 15 h switched off and two presses of PWR on the empty cell. The RTC did
+  not report a stopped oscillator and the firmware did not write to it.
+- A crystal that has run about 57 ppm slower since the battery was changed.
+
+The next checks tell them apart (after 6.5 h: about 0 s, or -1.3 s), and the watch copes with both. The trim
+stays.
+
+What 0.19.3 does about it:
+
+- **The trim has to prove itself** (`cm_rtc_follows`). Each check is compared with the few before it at a clearly
+  different code (4 steps or more): the rate must have moved at least half as far as the register says. If
+  three quarters of the comparisons over two checks or more say no, the trim goes back to 0 and only checks
+  without trim count. Those also show whether it was the crystal that changed: then the trim comes back with
+  the new rate. If not, it is tried again when the old checks have left the history (32 entries).
+- **A check that does not fit is repeated after 6.5 h**, not after a day; so are the first two after a change of
+  the trim by more than one step. Until a check fits again, the watch claims no better than what the last one
+  showed.
+- The accuracy it states allows 5 ppm for the temperature on top of the rate left over (it was 5 ppm in all).
+- A power-off waits for an access to the RTC to end. While the chip is set its counters are stopped, and it
+  stays on when the watch is off: in 0.19.2 a power-off at 33 of 201 moments in the 4 s around a sync left it
+  stopped, now at none [simulated].
+- Log: `RTCTRIM` has `follows` and `newest_ok`, `EVLOG` has `rtctrim off`, and a sync on these boards prints
+  "after 24.2 h on the RTC with trim -6".
+
+The learning loop over 1000 crystals from -60 to +20 ppm, 120 checks each [simulated, `test_rtc_loop`]:
+
+| RTC | Error a day | Without a trim |
+|---|---|---|
+| works as documented | 0.17 s | 2.10 s |
+| loses up to 30 s in one check of 30 | 0.17 s | 2.13 s |
+| crystal changes by 15-75 ppm once | 0.25 s | 3.44 s |
+| ignores the trim | 2.08 s | 2.08 s |
+| works the wrong way round | 2.19 s | 2.12 s |
+
+Without the check the last kind runs away: 17 s a day after two weeks in the full simulation of 0.19.2.

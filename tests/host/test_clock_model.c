@@ -268,7 +268,7 @@ static void test_rtc_fit_rules(void)
     cm_rtc_obs_t trimmed[] = {{86400, -35000LL * 86400 / 1000, 0}, {172800, resid * 172800 / 1000, -9},
                               {86400, resid * 86400 / 1000, -9}};
     CHECK(cm_rtc_fit(trimmed, 3, &r, &sd, &used) && used == 3 && r == -35000 && sd == 0);
-    CHECK(cm_rtc_bound_ppb(true, r, sd, -9) == CM_RTC_MIN_BOUND_PPB);
+    CHECK(cm_rtc_bound_ppb(true, r, sd, -9) == resid + CM_RTC_MIN_BOUND_PPB);
     /* an interrupted interval (RTC set by hand in between) is dropped as an outlier */
     cm_rtc_obs_t outl[] = {{86400, -3024000, 0}, {86400, -3024000, 0}, {86400, +20000000, 0}};
     CHECK(cm_rtc_fit(outl, 3, &r, &sd, &used) && used == 2 && r == -35000);
@@ -276,6 +276,124 @@ static void test_rtc_fit_rules(void)
     CHECK(cm_rtc_code(0) == 0);
     CHECK(cm_rtc_code(2034) == 0 && cm_rtc_code(2035) == 1 && cm_rtc_code(-2035) == -1);
     CHECK(cm_rtc_code(-1000000) == CM_RTC_CODE_MIN && cm_rtc_code(1000000) == CM_RTC_CODE_MAX);
+}
+
+/* What the two watches had in their history on Dec 27 (checks of a day or more), and what comes next. */
+static void test_rtc_judge_real(void)
+{
+    /* 1.75-B: 19 s in 6 days without trim, +0.4 s with it */
+    cm_rtc_obs_t b[] = {{522752, -18819000, 0}, {250290, -9123000, 0}, {178523, -6481000, 0},
+                        {669468, -24077000, 0}, {542412, 391000, -9}};
+    cm_rtc_state_t s = cm_rtc_judge(b, 5);
+    CHECK(s.ok && s.follows && s.newest_ok && s.used == 5 && s.code == -9);
+    /* 2.06: 29 s lost with the trim on. One bad check: the trim stays, but it is checked again soon */
+    cm_rtc_obs_t a[8] = {{247690, -5877000, 0}, {118597, -2728000, 0}, {129242, -2942000, 0}, {527103, -29053000, -6}};
+    s = cm_rtc_judge(a, 4);
+    CHECK(s.ok && s.follows && !s.newest_ok && s.used == 3 && s.code == -6);
+    CHECK(cm_rtc_state_bound_ppb(&s, -6) > 55000 && cm_rtc_state_bound_ppb(&s, -6) < 65000);  /* what it just did */
+    /* the next one is fine again: daily */
+    a[4] = (cm_rtc_obs_t){23400, 25000, -6};
+    s = cm_rtc_judge(a, 5);
+    CHECK(s.ok && s.follows && s.newest_ok && s.used == 4 && s.code == -6);
+    CHECK(cm_rtc_state_bound_ppb(&s, -6) < CM_RTC_MIN_BOUND_PPB + CM_RTC_STEP_PPB / 2);
+    a[5] = (cm_rtc_obs_t){86400, 90000, -6};
+    s = cm_rtc_judge(a, 6);
+    CHECK(s.ok && s.follows && s.newest_ok && s.code == -6);
+    /* the same loss again right away: then the trim is what differs from before, and it goes */
+    a[4] = (cm_rtc_obs_t){23400, -55 * 23400, -6};
+    s = cm_rtc_judge(a, 5);
+    CHECK(!s.follows && s.ok && s.used == 3 && s.code == 0 && s.rate_ppb < -22000 && s.rate_ppb > -25000);
+    /* and stays off while the checks without it say the same as before it */
+    a[5] = (cm_rtc_obs_t){23400, -23 * 23400, 0};
+    CHECK(cm_rtc_judge(a, 6).code == 0);
+    a[6] = (cm_rtc_obs_t){23400, -23 * 23400, 0};
+    s = cm_rtc_judge(a, 7);
+    CHECK(!s.follows && s.ok && s.newest_ok && s.code == 0);
+}
+
+static double rnd1(void) { return rand() / (RAND_MAX + 1.0); }
+static double gauss(void)
+{
+    double g = 0;
+    for (int i = 0; i < 12; i++) {
+        g += rnd1();
+    }
+    return g - 6;
+}
+
+/* The loop as clock.c runs it: a check, judge, set the trim, next check after 6.5 h or a day. gain: how far the
+ * chip follows its register (1 = as documented). p_loss: share of the checks with lost time in them. At check
+ * change_at the crystal moves by change. */
+typedef struct {
+    double days, off_s, plain_s;                /* error of the watch, and of the same watch without a trim */
+    double tail;                                /* s a day, worst of the last 10 checks */
+    double worse_days;                          /* longest stretch worse than without a trim */
+    int max_code, given_up;
+} loop_t;
+
+static void rtc_loop(loop_t *l, double r0, double gain, double p_loss, int change_at, double change)
+{
+    enum { N = 32, CHECKS = 120 };
+    cm_rtc_obs_t h[N];
+    int n = 0, code = 0, soon = 0;
+    double temp = 0, worse = 0;
+    bool daily = false;
+    for (int k = 0; k < CHECKS; k++) {
+        double r = r0 + (change_at && k >= change_at ? change : 0) + temp;
+        temp = 0.7 * temp + 1500 * gauss();                     /* ppb: a room, 5 K more or less */
+        int64_t span = daily ? 86400 : 23400;
+        double seen = r - gain * code * CM_RTC_STEP_PPB;
+        double err = seen * span / 1000 + 14000 * gauss() - (rnd1() < p_loss ? 30e6 * rnd1() : 0);
+        if (n == N) {
+            memmove(h, h + 1, sizeof(h[0]) * (N - 1));
+            n--;
+        }
+        h[n++] = (cm_rtc_obs_t){span, (int64_t)(err / 1000) * 1000, (int8_t)code};
+        double day = fabs(seen) * 86400e-9, plain = fabs(r) * 86400e-9;
+        l->days += span / 86400.0;
+        l->off_s += day * span / 86400;
+        l->plain_s += plain * span / 86400;
+        worse = day > plain + 0.4 ? worse + span / 86400.0 : 0;
+        l->worse_days = fmax(l->worse_days, worse);
+        l->tail = k >= CHECKS - 10 ? fmax(l->tail, day) : l->tail;
+        cm_rtc_state_t s = cm_rtc_judge(h, n);
+        soon -= soon > 0;
+        if (!s.follows || s.ok) {
+            soon = abs(s.code - code) > 1 ? 2 : soon;
+            l->given_up += code && !s.code && !s.follows;
+            code = s.code;
+        }
+        l->max_code = abs(code) > l->max_code ? abs(code) : l->max_code;
+        daily = s.ok && s.newest_ok && !soon;
+    }
+}
+
+static loop_t rtc_loops(const char *what, double gain, double p_loss, int change_at)
+{
+    loop_t l = {0};
+    srand(7);
+    for (int i = 0; i < 1000; i++) {
+        rtc_loop(&l, -60000 + 80000 * rnd1(), gain, p_loss, change_at, (i & 1 ? 1 : -1) * (15000 + 60000 * rnd1()));
+    }
+    printf("  RTC %-34s %.2f s a day (%.2f without trim), longest worse than without %4.1f days, codes to %d, "
+           "given up %d times\n", what, l.off_s / l.days, l.plain_s / l.days, l.worse_days, l.max_code, l.given_up);
+    return l;
+}
+
+static void test_rtc_loop(void)
+{
+    loop_t l = rtc_loops("as documented:", 1, 0, 0);
+    CHECK(l.given_up == 0 && l.off_s < 0.1 * l.plain_s && l.tail < 0.9);
+    l = rtc_loops("losing time once in 30 checks:", 1, 0.03, 0);
+    CHECK(l.given_up == 0 && l.off_s < 0.1 * l.plain_s && l.tail < 0.9);
+    l = rtc_loops("with a crystal that changes:", 1, 0, 40);
+    CHECK(l.given_up < 60 && l.off_s < 0.15 * l.plain_s && l.tail < 0.9);
+    l = rtc_loops("that ignores the trim:", 0, 0, 0);
+    CHECK(l.off_s < 1.01 * l.plain_s && l.max_code < 20);
+    l = rtc_loops("that works backwards:", -1, 0, 0);
+    CHECK(l.off_s < 1.1 * l.plain_s && l.max_code < 20 && l.worse_days < 14);
+    l = rtc_loops("backwards and losing time:", -1, 0.03, 0);
+    CHECK(l.off_s < 1.1 * l.plain_s && l.max_code < CM_RTC_CODE_MAX && l.worse_days < 14);
 }
 
 int main(void)
@@ -293,6 +411,8 @@ int main(void)
     test_learn_other_unit();
     test_rtc_fit_real();
     test_rtc_fit_rules();
+    test_rtc_judge_real();
+    test_rtc_loop();
     printf("%d checks, %d failed\n", s_run, s_fail);
     return s_fail ? 1 : 0;
 }

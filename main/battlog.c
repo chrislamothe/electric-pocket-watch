@@ -1,4 +1,5 @@
 #include "battlog.h"
+#include "battlog_run.h"
 #include "sdkconfig.h"
 #include "board.h"
 #include "bsp/esp-bsp.h"
@@ -27,28 +28,11 @@ static const char *TAG = "battlog";
 #define REC_SIZE     32
 #define SECTOR       4096
 #define VALID_EPOCH  1704067200u                /* 2024-01-01: anything earlier is an unset clock */
-#define FLAG_USB     0x01
 #define FLAG_STATS   0x10                    /* reset/pon/poff hold interval sleep stats (v0.16.2) */
 static const uint8_t MAGIC[4] = {'P', 'W', 'B', 'L'};
 
-
-typedef struct __attribute__((packed)) {
-    uint32_t seq;                               /* 0xFFFFFFFF = empty slot */
-    uint32_t epoch;                             /* 0 if the clock was not set */
-    uint32_t uptime_s;
-    uint16_t boot;
-    uint16_t mv;                                /* 0 = no reading */
-    int8_t gauge;
-    uint8_t flags;                              /* bit0 USB, bits[3:1] charge state */
-    uint16_t wakes_button, wakes_tap, wakes_motion;
-    uint8_t magic[4];                           /* "PWBL": rejects leftover factory/garbage data */
-    uint8_t why;                                /* WHY_*; 0 in records written before v0.8.4 */
-    uint8_t reset;                              /* boot records: esp_reset_reason() */
-    uint8_t pon, poff;                          /* boot records: PMIC power-on / power-off source */
-} rec_t;
 _Static_assert(sizeof(rec_t) == REC_SIZE, "record size");
 
-enum { WHY_UNKNOWN, WHY_BOOT, WHY_SLEEP, WHY_IDLE, WHY_AWAKE, WHY_EMPTY, WHY_OFF };
 static const char *const WHY_NAME[] = {"", "boot", "sleep", "idle", "awake", "empty", "off"};
 
 static uint8_t why_code(const char *why)
@@ -330,57 +314,16 @@ int battlog_recent_mv(int32_t *out, int max)
     return c.n;
 }
 
-/* ---------------------------------------------------------------- summary
- * Finds the most recent discharge run: from the first battery sample after USB power to the
- * last battery sample before USB came back (or to now). Duration from the wall clock when both
- * ends have it, otherwise from uptime when both ends are in the same boot. */
-typedef struct {
-    bool in_run;
-    rec_t start, last;
-    bool have_done;
-    rec_t done_start, done_end;
-} run_t;
+/* ---------------------------------------------------------------- summary (runs: battlog_run.h) */
 
-static void track(const rec_t *r, void *ctx)
-{
-    run_t *t = ctx;
-    bool usb = r->flags & FLAG_USB;
-    if (!usb && r->mv) {
-        if (!t->in_run) {
-            t->in_run = true;
-            t->start = *r;
-        }
-        t->last = *r;
-    } else if (usb && t->in_run) {
-        t->in_run = false;
-        t->have_done = true;
-        t->done_start = t->start;
-        t->done_end = t->last;
-    }
-}
+static void add_to_runs(const rec_t *r, void *ctx) { runs_add(ctx, r); }
 
-static float hours_between(const rec_t *a, const rec_t *b)
+static size_t describe(char *buf, size_t len, const char *what, const run_t *t)
 {
-    if (a->epoch && b->epoch && b->epoch >= a->epoch) {
-        return (b->epoch - a->epoch) / 3600.0f;
-    }
-    if (a->boot == b->boot && b->uptime_s >= a->uptime_s) {
-        return (b->uptime_s - a->uptime_s) / 3600.0f;
-    }
-    return -1;
-}
-
-static size_t describe(char *buf, size_t len, const char *what, const rec_t *a, const rec_t *b)
-{
-    float h = hours_between(a, b);
-    int used = axp_mv_to_percent(a->mv) - axp_mv_to_percent(b->mv);
-    if (h < 0) {
-        return snprintf(buf, len, "%s: %d.%02d -> %d.%02d V (time unknown)\n", what, a->mv / 1000,
-                        (a->mv % 1000) / 10, b->mv / 1000, (b->mv % 1000) / 10);
-    }
-    return snprintf(buf, len, "%s: %.1f h, %d.%02d -> %d.%02d V, %d%%%s\n", what, h, a->mv / 1000,
-                    (a->mv % 1000) / 10, b->mv / 1000, (b->mv % 1000) / 10, used,
-                    h >= 0.5f ? "" : " (measuring)");
+    const rec_t *a = &t->start, *b = &t->last;
+    return snprintf(buf, len, "%s: %.1f h, %d.%02d -> %d.%02d V, %d%%%s\n", what, t->on_s / 3600.0, a->mv / 1000,
+                    (a->mv % 1000) / 10, b->mv / 1000, (b->mv % 1000) / 10,
+                    axp_mv_to_percent(a->mv) - axp_mv_to_percent(b->mv), t->on_s >= RUN_MIN_S ? "" : " (measuring)");
 }
 
 void battlog_summary(char *buf, size_t len)
@@ -397,13 +340,13 @@ void battlog_summary(char *buf, size_t len)
     } else {
         o += snprintf(buf + o, len - o, "No battery reading\n");
     }
-    run_t t = {0};
-    for_each(track, &t);
+    runs_t t = {0};
+    for_each(add_to_runs, &t);
     if (t.in_run && o < len) {
-        o += describe(buf + o, len - o, "This run", &t.start, &t.last);
+        o += describe(buf + o, len - o, "This run", &t.run);
     }
     if (t.have_done && o < len) {
-        o += describe(buf + o, len - o, "Last run", &t.done_start, &t.done_end);
+        o += describe(buf + o, len - o, "Last run", &t.done);
     }
     if (o < len) {
         snprintf(buf + o, len - o,
