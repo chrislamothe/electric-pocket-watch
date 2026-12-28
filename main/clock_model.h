@@ -112,7 +112,7 @@ bool cm_promote(const cm_cal_t *cur, const cm_obs_t *obs, int n, cm_cal_t *out);
 bool cm_degraded(bool unc_known, int64_t unc_us);
 
 /*
- * RTC TRIM (1.75 / 1.75-B / 2.06). The PCF85063's crystal runs at its own fixed rate: -23 ppm on a
+ * RTC TRIM (1.75 / 1.75-B / 2.06). The PCF85063's crystal runs at its own rate: -23 ppm on a
  * 2.06 and -35 ppm on a 1.75-B (sync history, Dec 2026), against the 25 ppm the firmware assumed.
  * Its offset register adds or removes clock pulses: in MODE 1 one LSB is 4.069 ppm, corrected every
  * 4 minutes, two's complement -64..+63; a positive value slows the clock (NXP PCF85063A, Offset
@@ -126,15 +126,21 @@ bool cm_degraded(bool unc_known, int64_t unc_us);
  * the register, though: on a chip that did not follow it, every check would ask for more trim in the wrong
  * direction. So the effect is measured as well (cm_rtc_follows), and a trim that does not do what it
  * should goes back to 0.
+ *
+ * That rate can change. A 2.06 went from -23 to -79 ppm (-55 with code -6) when its battery was changed: about as
+ * much as the chip's other load capacitors would make, and it can come up with those after such a change
+ * (clock_rtc.h). 0.19.5 compared the checks before and after it, saw a trim that works backwards, and switched it
+ * off. So checks are compared only within one power session of the chip (run), and the newest check says which
+ * rate holds now, as soon as one more agrees with it.
  */
 #define CM_RTC_STEP_PPB        4069                /* one offset LSB, MODE 1 */
 #define CM_RTC_CODE_MIN        (-64)
 #define CM_RTC_CODE_MAX        63
 #define CM_RTC_CODE_UNKNOWN    (-128)              /* register not read: interval not usable */
-#define CM_RTC_MIN_SPAN_S      (6LL * 3600)        /* shorter intervals: network noise dominates */
+#define CM_RTC_MIN_SPAN_S      (3LL * 3600)        /* shorter intervals: network noise dominates (0.05 s: 5 ppm) */
 #define CM_RTC_MIN_TOTAL_S     (12LL * 3600)
 #define CM_RTC_FIT_MAX         10                  /* newest usable intervals */
-#define CM_RTC_OUTLIER_PPB     15000               /* from the median: interrupted interval, not drift */
+#define CM_RTC_OUTLIER_PPB     15000               /* further apart: lost time or another rate, not drift */
 #define CM_RTC_MAX_PPB         200000              /* larger is a fault, not a crystal */
 #define CM_RTC_UNTRIMMED_PPB   80000               /* rate bound before a fit: two units measured, -23 and -36 ppm */
 #define CM_RTC_MIN_BOUND_PPB   5000                /* what a crystal does with the temperature */
@@ -145,15 +151,19 @@ typedef struct {
     int64_t span_s;            /* since the RTC was written from the network */
     int64_t err_us;            /* time the RTC kept minus network time: - = slow */
     int8_t code;               /* trim code in effect over the interval, or CM_RTC_CODE_UNKNOWN */
+    uint8_t run;               /* power session of the RTC: another number after it lost its power */
 } cm_rtc_obs_t;
 
-/* Span-weighted RTC rate over the newest CM_RTC_FIT_MAX usable intervals of obs[0..n) (oldest
- * first), outliers dropped. Needs two intervals and CM_RTC_MIN_TOTAL_S. *used = intervals kept. */
-bool cm_rtc_fit(const cm_rtc_obs_t *obs, int n, int32_t *rate_ppb, int32_t *sd_ppb, int *used);
+/* Span-weighted RTC rate over the newest CM_RTC_FIT_MAX usable intervals of obs[0..n) (oldest first): those that
+ * agree with the newest one if the one before it does, or most of them do (the rate that holds now), else those near
+ * the median (the newest one lost time, or is the first at a new rate: the next one will tell). Needs two intervals
+ * and CM_RTC_MIN_TOTAL_S. *used = intervals kept.
+ * obs[0..since) were made with other registers: they count only where they agree with the newest one after that. */
+bool cm_rtc_fit(const cm_rtc_obs_t *obs, int n, int since, int32_t *rate_ppb, int32_t *sd_ppb, int *used);
 
-/* Does the RTC follow its offset register? Each check is compared with the few before it that were made at a
- * clearly different code: the rate must have moved at least half as far as the register says. False when
- * three quarters of the comparisons fail, over two checks or more: one bad check decides nothing. */
+/* Does the RTC follow its offset register? Each check is compared with the few before it in the same power session
+ * that were made at a clearly different code: the rate must have moved at least half as far as the register says.
+ * False when three quarters of the comparisons fail, over two checks or more: one bad check decides nothing. */
 bool cm_rtc_follows(const cm_rtc_obs_t *obs, int n);
 
 /* All of it together: what the checks say, and the trim to use from here on. */
@@ -167,7 +177,7 @@ typedef struct {
     int used;
     int code;                  /* valid when ok, or when the RTC does not follow */
 } cm_rtc_state_t;
-cm_rtc_state_t cm_rtc_judge(const cm_rtc_obs_t *obs, int n);
+cm_rtc_state_t cm_rtc_judge(const cm_rtc_obs_t *obs, int n, int since);
 
 /* Trim code that cancels rate_ppb (nearest step, clamped). */
 int cm_rtc_code(int32_t rate_ppb);

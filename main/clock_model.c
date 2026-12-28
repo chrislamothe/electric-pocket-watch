@@ -269,72 +269,96 @@ static double rtc_seen(const cm_rtc_obs_t *o)       /* ppb, as it ran with the t
 
 static double dist(double a, double b) { return a > b ? a - b : b - a; }
 
-static bool rtc_fit(const cm_rtc_obs_t *obs, int n, bool without_trim, int32_t *rate_ppb, int32_t *sd_ppb, int *used)
+static double rtc_own(const cm_rtc_obs_t *o)        /* ppb, without the trim, if the chip follows it */
+{
+    return rtc_seen(o) + (double)o->code * CM_RTC_STEP_PPB;
+}
+
+static double rtc_median(const double *v, int n)
+{
+    double s[CM_RTC_FIT_MAX];
+    for (int i = 0; i < n; i++) {                   /* insertion sort of a copy */
+        int j = i - 1;
+        while (j >= 0 && s[j] > v[i]) {
+            s[j + 1] = s[j];
+            j--;
+        }
+        s[j + 1] = v[i];
+    }
+    return n % 2 ? s[n / 2] : 0.5 * (s[n / 2 - 1] + s[n / 2]);
+}
+
+static bool rtc_fit(const cm_rtc_obs_t *obs, int n, int since, bool without_trim, int32_t *rate_ppb, int32_t *sd_ppb,
+                    int *used)
 {
     double rate[CM_RTC_FIT_MAX], span[CM_RTC_FIT_MAX];
-    int k = 0;
+    int k = 0, valid = 0;                           /* newest first; the first `valid` ones are from obs[since..) */
     for (int i = n - 1; i >= 0 && k < CM_RTC_FIT_MAX; i--) {
         const cm_rtc_obs_t *o = &obs[i];
         if (!rtc_usable(o, without_trim)) {
             continue;
         }
-        double r = rtc_seen(o) + (double)o->code * CM_RTC_STEP_PPB;
+        double r = rtc_own(o);
         if (r <= -CM_RTC_MAX_PPB || r >= CM_RTC_MAX_PPB) {
             continue;
         }
         rate[k] = r;
         span[k] = (double)o->span_s;
         k++;
+        valid += i >= since;
     }
-    if (k < 2) {
+    if (k < 2 || valid < 1) {
         return false;
     }
-    /* median (insertion sort of a copy) */
-    double s[CM_RTC_FIT_MAX];
-    memcpy(s, rate, sizeof(double) * k);
-    for (int i = 1; i < k; i++) {
-        double v = s[i];
-        int j = i - 1;
-        while (j >= 0 && s[j] > v) {
-            s[j + 1] = s[j];
-            j--;
-        }
-        s[j + 1] = v;
-    }
-    double med = k % 2 ? s[k / 2] : 0.5 * (s[k / 2 - 1] + s[k / 2]);
-    double w = 0, sum = 0;
-    int kept = 0;
+    double center = rate[0], w = 0;
+    int near = 0, near_valid = 0;
     for (int i = 0; i < k; i++) {
-        if (rate[i] - med > CM_RTC_OUTLIER_PPB || med - rate[i] > CM_RTC_OUTLIER_PPB) {
-            continue;
+        if (dist(rate[i], center) <= CM_RTC_OUTLIER_PPB) {
+            near++;
+            near_valid += i < valid;
+            w += span[i];
         }
-        sum += rate[i] * span[i];
-        w += span[i];
-        kept++;
+    }
+    /* Does the newest one say which rate holds now? If the one before it agrees, or most of them do: two that lost
+     * about the same time, weeks apart, are no rate. */
+    bool now = valid < 2 ? near >= 2 : dist(rate[1], center) <= CM_RTC_OUTLIER_PPB || 2 * near_valid > valid;
+    if (!now || w < (double)CM_RTC_MIN_TOTAL_S) {
+        k = valid;
+        if (k < 2) {
+            return false;
+        }
+        center = rtc_median(rate, k);
+    }
+    double sum = 0, sq = 0;
+    int kept = 0;
+    w = 0;
+    for (int i = 0; i < k; i++) {
+        if (dist(rate[i], center) <= CM_RTC_OUTLIER_PPB) {
+            sum += rate[i] * span[i];
+            w += span[i];
+            kept++;
+        }
     }
     if (kept < 2 || w < (double)CM_RTC_MIN_TOTAL_S) {
         return false;
     }
-    double mean = sum / w, var = 0;
+    double mean = sum / w;
     for (int i = 0; i < k; i++) {
-        if (rate[i] - med > CM_RTC_OUTLIER_PPB || med - rate[i] > CM_RTC_OUTLIER_PPB) {
-            continue;
+        if (dist(rate[i], center) <= CM_RTC_OUTLIER_PPB) {
+            sq += span[i] * (rate[i] - mean) * (rate[i] - mean);
         }
-        var += span[i] * (rate[i] - mean) * (rate[i] - mean);
     }
-    var /= w;
-    double sd = sqrt_pos(var);
     *rate_ppb = (int32_t)(mean < 0 ? mean - 0.5 : mean + 0.5);
-    *sd_ppb = (int32_t)(sd + 0.5);
+    *sd_ppb = (int32_t)(sqrt_pos(sq / w) + 0.5);
     if (used) {
         *used = kept;
     }
     return true;
 }
 
-bool cm_rtc_fit(const cm_rtc_obs_t *obs, int n, int32_t *rate_ppb, int32_t *sd_ppb, int *used)
+bool cm_rtc_fit(const cm_rtc_obs_t *obs, int n, int since, int32_t *rate_ppb, int32_t *sd_ppb, int *used)
 {
-    return rtc_fit(obs, n, false, rate_ppb, sd_ppb, used);
+    return rtc_fit(obs, n, since, false, rate_ppb, sd_ppb, used);
 }
 
 bool cm_rtc_follows(const cm_rtc_obs_t *obs, int n)
@@ -345,7 +369,7 @@ bool cm_rtc_follows(const cm_rtc_obs_t *obs, int n)
             continue;
         }
         int near = 0;
-        for (int j = i - 1; j >= 0 && near < CM_RTC_NEAR; j--) {
+        for (int j = i - 1; j >= 0 && near < CM_RTC_NEAR && obs[j].run == obs[i].run; j--) {
             if (!rtc_usable(&obs[j], false)) {
                 continue;
             }
@@ -369,13 +393,16 @@ bool cm_rtc_follows(const cm_rtc_obs_t *obs, int n)
     return checks < 2 || bad < 3 * good;
 }
 
-cm_rtc_state_t cm_rtc_judge(const cm_rtc_obs_t *obs, int n)
+cm_rtc_state_t cm_rtc_judge(const cm_rtc_obs_t *obs, int n, int since)
 {
-    cm_rtc_state_t s = {.follows = cm_rtc_follows(obs, n)};
-    s.ok = rtc_fit(obs, n, !s.follows, &s.rate_ppb, &s.sd_ppb, &s.used);
+    cm_rtc_state_t s = {.follows = cm_rtc_follows(obs + since, n - since)};
+    s.ok = rtc_fit(obs, n, since, !s.follows, &s.rate_ppb, &s.sd_ppb, &s.used);
     for (int i = n - 1; s.ok && i >= 0; i--) {
-        if (rtc_usable(&obs[i], !s.follows)) {
-            double r = rtc_seen(&obs[i]) + (double)obs[i].code * CM_RTC_STEP_PPB;
+        if (rtc_usable(&obs[i], false)) {
+            double r = rtc_own(&obs[i]), seen = rtc_seen(&obs[i]);
+            if (!s.follows && dist(seen, 0) > dist(r, 0)) {
+                r = seen;                       /* it does not follow: what the code did is anyone's guess */
+            }
             s.newest_ok = dist(r, s.rate_ppb) <= CM_RTC_OUTLIER_PPB;
             s.newest_ppb = r > CM_RTC_MAX_PPB ? CM_RTC_MAX_PPB : r < -CM_RTC_MAX_PPB ? -CM_RTC_MAX_PPB : (int32_t)r;
             break;

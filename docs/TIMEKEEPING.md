@@ -532,3 +532,68 @@ The learning loop over 1000 crystals from -60 to +20 ppm, 120 checks each [simul
 | works the wrong way round | 2.19 s | 2.12 s |
 
 Without the check the last kind runs away: 17 s a day after two weeks in the full simulation of 0.19.2.
+
+## 0.19.6: another rate since the battery was changed (2026-12-28)
+
+The next checks of the 2.06 settle the open question of 0.19.3: no time was lost at one moment, the chip runs slower,
+and steadily so [measured, 0.19.5 log]:
+
+| Checks | Trim | Span | Error | Rate seen | Rate without the trim, if the chip follows it |
+|---|---|---|---|---|---|
+| 10, until Dec 14 | 0 | 6-69 h | | -23 ppm | -23 ppm |
+| Dec 21 to 27 | -6 | 146.4 h | -29.05 s | -55.1 ppm | -79.5 ppm |
+| Dec 27 | -6 | 1.1 h | -0.21 s | -53.2 ppm | -77.6 ppm |
+| Dec 27 to 28 | -6 | 6.5 h | -1.29 s | -55.0 ppm | -79.4 ppm |
+
+The battery was changed on Dec 14 and Dec 21. 4.75 s a day instead of the 0.1 s that the trim should leave.
+
+**0.19.5 drew the wrong conclusion.** It compared these checks with those before the battery change, where the trim
+was 0: -23 ppm had become -55, though the trim should have made it +1. "The chip does not follow its trim": trim
+off at 03:55.
+
+**What changed the rate** is not proven. The best candidate is a register, CAP_SEL in Control_1 (00h). It switches the
+chip's load capacitors from 7 pF to 12.5 pF:
+
+- That slows a 32 kHz crystal by some 40 to 100 ppm [inferred from typical crystal data]; the step here is 56 ppm.
+  Waveshare's own driver selects 12.5 pF and sets an offset of -13 steps to go with it, +56 ppm [verified,
+  waveshare/pcf85063a 2.1.0].
+- According to the data sheet some chips, with a low probability, come up with corrupted registers when their supply
+  comes back before it has fallen to zero; they then need a software reset [verified, NXP PCF85063A, "Software
+  reset"; the Linux driver sends it since 2025]. The supply falls slowly, because the chip hardly draws current
+  [inferred], so a quick battery change is such a case.
+- Our driver never sent that reset, and wrote Control_1 back as it had found it. That also holds for a new board, where
+  the factory firmware may have left the chip at 12.5 pF.
+
+The other candidate is the crystal itself. Two more would explain the numbers (a chip that ignores its trim, or one
+that works backwards), but the 1.75-B's chip does neither.
+
+What 0.19.6 does about it:
+
+- **At every start the chip's registers are read** (`pcf_init`). If it has lost its time: software reset. If it has
+  kept its time but has another CAP_SEL or interrupts switched on: its settings are written again. Every write of
+  the time also writes Control_1 as it should be.
+- **After other load capacitors everything is measured again**: trim 0, and the checks from before count only where
+  a new one agrees with them. One new check at the old rate is enough (6.5 h), otherwise two.
+- **Checks are compared within one power session of the chip.** A session ends when the chip has lost its power or
+  its load capacitors were put right (`rtc_run` in `CLOCKHIST`).
+- **The newest check says which rate holds now** (`cm_rtc_fit`), as soon as the one before it or most of the others
+  agree with it. Until 0.19.5 it was the median of the last ten: after a change of the rate the old checks
+  outvoted the new ones for days.
+- Checks count from 3 h on (it was 6 h), if both ends of a short one are good enough for 10 ppm.
+- Log: `RTCREG` with the registers now, and as they were found at the last start with anything to put right.
+
+The log replayed in the full simulation, 0.19.6 put on the watch where the log ends [simulated]:
+
+| If the cause is | Then | Error a day afterwards |
+|---|---|---|
+| CAP_SEL | put right at the first start, trim -6 after one check | 0.1 s |
+| the crystal | trim -20 at the first check | 0.2 s |
+| a chip that ignores its trim | trim stays 0 | 4.7 s |
+| a chip whose trim works backwards | trim 0 after two checks | 2.7 s |
+
+In the last two cases the watch would have to correct the rate itself. That is not built: nothing speaks for them
+yet, and the first check of the 2.06 on 0.19.6 will tell.
+
+The learning loop as in 0.19.3 [simulated, `test_rtc_loop`]: a crystal that changes once now costs 0.21 s a day
+(it was 0.25), also when the chip lost its power at that moment; the other cases are unchanged. Battery changes that
+leave random registers behind: after each of six the watch was back at the right trim at once.

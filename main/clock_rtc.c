@@ -1,5 +1,6 @@
 #include "clock_rtc.h"
 
+#include <string.h>
 #include <time.h>
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -10,11 +11,18 @@ static const char *TAG = "rtc";
 
 #define RTC_ADDR        0x51
 #define REG_CTRL1       0x00
+#define REG_CTRL2       0x01
 #define REG_OFFSET      0x02
 #define REG_SECONDS     0x04
 #define OFFSET_MODE1    0x80
-#define CTRL1_STOP      0x20
+#define CTRL1_RUN       0x00        /* this driver's settings: running, 24 h, 7 pF, no interrupt */
+#define CTRL1_CAP_SEL   0x01        /* 12.5 pF */
 #define CTRL1_12_24     0x02
+#define CTRL1_CIE       0x04
+#define CTRL1_STOP      0x20
+#define CTRL1_EXT_TEST  0x80
+#define CTRL1_RESET     0x58        /* the software reset command */
+#define CTRL2_INTS      0xB0        /* alarm, minute and half-minute interrupt */
 #define SECONDS_OS      0x80
 #define XFER_MS         50
 #define MIN_UTC         1704067200LL    /* 2024-01-01 */
@@ -95,8 +103,41 @@ static pcf_status_t decode(const uint8_t r[7], int64_t *utc_s)
     return PCF_OK;
 }
 
-bool pcf_init(i2c_master_bus_handle_t bus)
+static bool settings_ok(const uint8_t r[PCF_REGS])
 {
+    return (r[REG_CTRL1] & (CTRL1_CAP_SEL | CTRL1_CIE | CTRL1_12_24 | CTRL1_EXT_TEST)) == 0 &&
+           (r[REG_CTRL2] & CTRL2_INTS) == 0;
+}
+
+static void settings_check(pcf_start_t *st)
+{
+    const uint8_t *r = st->found;
+    st->reset = (r[REG_SECONDS] & SECONDS_OS) || (r[REG_CTRL1] & (CTRL1_EXT_TEST | CTRL1_12_24));
+    st->fixed = !st->reset && !settings_ok(r);
+    st->rate = st->fixed && (r[REG_CTRL1] & CTRL1_CAP_SEL);
+    if (!st->reset && !st->fixed) {
+        return;
+    }
+    const uint8_t reset[2] = {REG_CTRL1, CTRL1_RESET};
+    const uint8_t set[3] = {REG_CTRL1, (uint8_t)(CTRL1_RUN | (r[REG_CTRL1] & CTRL1_STOP)), 0};   /* clock.c judges STOP */
+    uint8_t now[PCF_REGS];
+    bool ok = false;
+    for (int i = 0; i < 3 && !ok; i++) {
+        ok = (st->reset ? wr(reset, sizeof(reset)) : wr(set, sizeof(set))) && pcf_regs(now) && settings_ok(now);
+    }
+    ESP_LOGW(TAG, "%s%s: %s", st->reset ? "the RTC had lost its time" : "the RTC had other settings",
+             st->rate ? " (12.5 pF load: another rate)" : "",
+             !ok ? "COULD NOT BE SET UP" : st->reset ? "software reset" : "put right");
+}
+
+bool pcf_regs(uint8_t r[PCF_REGS])
+{
+    return rd(REG_CTRL1, r, PCF_REGS);
+}
+
+bool pcf_init(i2c_master_bus_handle_t bus, pcf_start_t *start)
+{
+    memset(start, 0, sizeof(*start));
     if (i2c_master_probe(bus, RTC_ADDR, XFER_MS) != ESP_OK) {
         ESP_LOGI(TAG, "no PCF85063 on this board");
         return false;
@@ -110,18 +151,15 @@ bool pcf_init(i2c_master_bus_handle_t bus)
         s_dev = NULL;
         return false;
     }
-    uint8_t c[3] = {0};                              /* Control_1, Control_2, Offset */
-    if (!rd(REG_CTRL1, c, sizeof(c))) {
+    const uint8_t *c = start->found;                 /* Control_1, Control_2, Offset, RAM, Seconds.. */
+    if (!pcf_regs(start->found)) {
         ESP_LOGW(TAG, "PCF85063 not answering");
         i2c_master_bus_rm_device(s_dev);
         s_dev = NULL;
         return false;
     }
-    ESP_LOGI(TAG, "PCF85063: control1 0x%02X control2 0x%02X offset 0x%02X", c[0], c[1], c[2]);
-    if (c[0] & CTRL1_12_24) {                        /* 24-hour mode; STOP is left for clock.c to judge */
-        const uint8_t w[2] = {REG_CTRL1, (uint8_t)(c[0] & ~CTRL1_12_24)};
-        wr(w, sizeof(w));
-    }
+    ESP_LOGI(TAG, "PCF85063: control1 0x%02X control2 0x%02X offset 0x%02X seconds 0x%02X", c[0], c[1], c[2], c[4]);
+    settings_check(start);
     return true;
 }
 
@@ -205,11 +243,6 @@ pcf_status_t pcf_write(int64_t (*now_us)(void))
     if (!s_dev) {
         return PCF_ABSENT;
     }
-    uint8_t c1 = 0;
-    if (!rd(REG_CTRL1, &c1, 1)) {
-        return PCF_BUS;
-    }
-    c1 &= ~(CTRL1_STOP | CTRL1_12_24);
     int64_t t = now_us();
     int64_t s = t / 1000000;
     if (t % 1000000 > 442000) {                      /* release point at least 50 ms ahead */
@@ -218,7 +251,7 @@ pcf_status_t pcf_write(int64_t (*now_us)(void))
     if (s < MIN_UTC || s > MAX_UTC) {
         return PCF_BAD_DATA;
     }
-    const uint8_t stop[2] = {REG_CTRL1, (uint8_t)(c1 | CTRL1_STOP)};
+    const uint8_t stop[2] = {REG_CTRL1, CTRL1_RUN | CTRL1_STOP};
     if (!wr(stop, sizeof(stop))) {
         return PCF_BUS;                              /* never stopped: nothing to undo */
     }
@@ -238,7 +271,7 @@ pcf_status_t pcf_write(int64_t (*now_us)(void))
     while (loaded && now_us() < rel) {
     }
     /* Restart on every path. */
-    const uint8_t go[2] = {REG_CTRL1, c1};
+    const uint8_t go[2] = {REG_CTRL1, CTRL1_RUN};
     bool running = false;
     for (int i = 0; i < 3 && !running; i++) {
         running = wr(go, sizeof(go)) && ctrl_running() == PCF_OK;

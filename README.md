@@ -70,7 +70,9 @@ Board differences the firmware handles (details in [boards/README.md](boards/REA
   wake source on any board (only BOOT wakes), so it is read only while the screen is on.
 - **Clock chip**: the 1.75 / 1.75-B and 2.06 have a PCF85063 on the AXP2101's always-on RTC
   supply. The watch reads it at power-on and at every screen wake, and writes it after every time sync,
-  so they keep the time while powered off.
+  so they keep the time while powered off. At power-on it also checks the chip's settings, which can be wrong
+  after a battery change or from the factory firmware, and it measures the chip's rate from the daily syncs and
+  corrects it.
 - **2.06 board package**: Waveshare's registry package (v2.0.0) uses a different LVGL layer with an
   incompatible lock signature and registers the QSPI panel as an RGB panel. The 2.06 uses a local
   package (`boards/206/board/bsp_206.c`) built from the corrected copy in Waveshare's 2.06 factory
@@ -260,7 +262,7 @@ docs/               timekeeping measurements and design, making a version stable
 - **USB while asleep**: USB power cannot wake any of the boards. Since 0.19.5 a computer can: it resets the USB data
   lines when it sees the watch, and that wakes it. If no computer answers, the watch leaves the bus and comes back,
   up to four times. A charger does neither, so the watch looks for USB power once a minute (every 30 s on the 1.75C).
-  So far this has run in simulation only, not on the boards.
+  Seen working on a 2.06 (Dec 28: found at the first try); the other two boards have not been tried yet.
 - **Not found by the computer** (0.16.3 to 0.19.4): plugged in with the screen off, those versions switch their USB
   pull-up off and never on again. Another cable, another port or a restart does not help, only cutting the power: hold
   PWR for about 8 seconds, then press it. To avoid it: BOOT first, then the cable.

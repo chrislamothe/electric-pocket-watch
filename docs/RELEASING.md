@@ -6,14 +6,15 @@ files that were tested.
 ## Before
 
 1. Install the test build on one watch of each board. Note the build id that the page shows
-   ("0.19.5 (build abc1234)"): the build run of that commit is the one to release.
+   ("0.19.6 (build abc1234)"): the build run of that commit is the one to release.
 2. On each watch: a Wi-Fi network saved that is in range every night, auto sync and auto-calibrate on.
 3. Wear them for a week without installing anything else.
 4. Send each watch's log (Settings > System > Send log over USB, "Copy all" on the page). It passes when:
    - no `CRASH` line for this version, no boot in `EVLOG` that nobody asked for;
    - at least three `CLOCKHIST` lines with a clock check, each error within what the watch claimed, and
      from the second day under 5 s a day on the 1.75C, 1 s a day on the boards with a clock chip;
-   - on the boards with a clock chip `follows=1,newest_ok=1` in the `RTCTRIM` line;
+   - on the boards with a clock chip `follows=1,newest_ok=1` in the `RTCTRIM` line, and in the `RTCREG` lines no
+     `odd_starts` beyond the battery changes there have been (`now=0000...`: the chip has the settings it should);
    - `rejected`, `panel_on_fail` and `touch_sleep_fail` near 0 in the `SYSTEM,sleep` line;
    - plugged into a computer three times with the screen off, it was found every time: `USBLOG` lines with
      `pc,computer`. `look,computer` means that the computer did not wake it, `none` that it never answered.
@@ -24,7 +25,7 @@ files that were tested.
 Change the one line in `site/stable.txt` and push:
 
 ```
-v0.19.5 0.19.5 RUN_ID 175c 175 206
+v0.19.6 0.19.6 RUN_ID 175c 175 206
 ```
 
 that is: release tag, version, the build run that was tested, the boards that passed. The `stable` job

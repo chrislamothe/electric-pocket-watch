@@ -23,6 +23,8 @@ Kept: crash-decode workflow (`.github/workflows/decode.yml`), the charger settin
   once no unit runs anything older than 0.18.
 - 0.19: what earlier network references are worth (`hist_old_refs()`, `RTC_ROUGH_MIN_S` and the 650 ms in
   `store_init()`, `clock.c`): remove once no unit runs anything older than 0.19.
+- 0.19.6: the power sessions of older clock records (`hist_runs()`, `clock.c`): remove once no unit runs anything
+  older than 0.19.6.
 
 ## Shrink or put behind a "Diagnostics" setting (off by default)
 
@@ -34,6 +36,7 @@ Kept: crash-decode workflow (`.github/workflows/decode.yml`), the charger settin
 | Interval sleep stats packed into the boot-only `reset/pon/poff` fields (flag 0x10) | `battlog.c` | Replace with a proper record format v2 (versioned) |
 | `SYSTEM` block in the USB log: AXP register dump, I2C scan, heap, raw battery | `battlog.c` `system_dump()`, `axp_dump()` | Keep version/battery/sleep summary; AXP dump and I2C scan diagnostics-only |
 | The last 16 USB cables in NVS (`USBLOG`, two writes a cable) | `main/usb_link.c` | 0.19.5. Drop once every board has shown that a computer finds it asleep; the `usb` events stay |
+| The clock chip's registers in the log (`RTCREG`) and the last odd start in NVS (`rtc_odd`) | `main/clock.c` | 0.19.6. Drop once it is clear what a battery change does to the chip; the check itself stays (`clock_rtc.c`) |
 | Touch "not answering" event and reset retry | `main/touch.c` | Keep the warning for real I2C errors; drop the retry if it never fires |
 | Verbose `ESP_LOGI` lines | `controller.c` screen ON/OFF with DMA heap figures, `faces.c` battery indicator, `clock.c` reference details | Demote to `ESP_LOGD` |
 

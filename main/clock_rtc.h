@@ -26,8 +26,26 @@ typedef enum {
 
 const char *pcf_status_text(pcf_status_t s);
 
-bool pcf_init(i2c_master_bus_handle_t bus);
+/*
+ * The registers at start-up. A chip whose supply comes back before it has fallen all the way (a battery change)
+ * can come up with wrong registers and then needs a software reset (PCF85063A, "Software reset"). The one that
+ * matters is CAP_SEL in Control_1: with a load of 12.5 pF instead of 7 the clock runs some 56 ppm, 5 s a day,
+ * slower. A board can also have it from its factory firmware: Waveshare's driver (waveshare/pcf85063a) selects it,
+ * with an offset of -13 steps, +56 ppm, to make up for it. So a chip that lost its time gets that reset, and one
+ * that kept it gets its settings written again if they are not the ones this driver uses.
+ */
+#define PCF_REGS        18          /* 00h Control_1 .. 11h Timer_mode */
+
+typedef struct {
+    uint8_t found[PCF_REGS];        /* what the chip held when the watch started */
+    bool reset;                     /* it had lost its time: software reset */
+    bool fixed;                     /* it had kept its time, but had other settings: written again */
+    bool rate;                      /* ... CAP_SEL among them: it ran at another rate until now */
+} pcf_start_t;
+
+bool pcf_init(i2c_master_bus_handle_t bus, pcf_start_t *start);
 bool pcf_present(void);
+bool pcf_regs(uint8_t r[PCF_REGS]);                 /* for the log */
 
 /* One coherent calendar read: whole UTC second (sub-second phase unknown). */
 pcf_status_t pcf_read(int64_t *utc_s);

@@ -95,6 +95,19 @@ static cm_rtc_state_t s_rtc_fit = {.follows = true};    /* what the checks say (
 static int s_rtc_soon;                          /* checks still wanted early, to see what a new trim did */
 static volatile int32_t s_rtc_bound_ppb = CM_RTC_UNTRIMMED_PPB;
 
+/* Power sessions of the RTC (hist_t.rtc_run): a new number whenever it had lost its power or ran with other load
+ * capacitors. Checks of different sessions say nothing about the trim; those before s_rtc_from were made with
+ * other registers and count only where a newer one agrees. All three in NVS. */
+static uint8_t s_rtc_run, s_rtc_from;           /* "rtc_run", "rtc_from" */
+static uint8_t s_rtc_wr_run;                    /* session of the last verified write ("rtc_wrun") */
+static uint8_t s_rtc_regs[PCF_REGS];            /* as last read, at start-up and after every write (USB log) */
+typedef struct {
+    int64_t wr_s;                               /* last RTC write before it (UTC) */
+    pcf_start_t start;
+    uint8_t n;                                  /* how often so far */
+} rtc_odd_t;
+static rtc_odd_t s_rtc_odd;                     /* the last start with anything to put right ("rtc_odd") */
+
 static struct {
     bool ok, by_hand;
     int64_t utc, mono, unc;
@@ -118,7 +131,7 @@ typedef struct {
     int32_t cal_ppb;           /* record in use for the interval */
     int16_t mv;
     uint8_t promoted;
-    uint8_t pad;
+    uint8_t rtc_run;           /* power session of the RTC (0.19.6; older records: hist_runs) */
     cm_obs_t obs;              /* sleep_us == 0: no previous reference */
     int32_t rtc_span_s;        /* RTC boards: the error is the RTC's over this span since its last network
                                 * write (0 = not an RTC check) */
@@ -339,6 +352,25 @@ static void hist_migrate(int n)
     ESP_LOGI(TAG, "history: %d records converted to the 0.18 format", n);
 }
 
+/* Records from before 0.19.6 have no session number. A reference that found no time at all came after the RTC
+ * had lost its power. */
+static void hist_runs(void)
+{
+    for (int i = 0; i < s_hist_n; i++) {
+        if (i > 0 && s_hist[i].q_before == CLOCK_UNSET) {
+            s_rtc_run++;
+        }
+        s_hist[i].rtc_run = s_rtc_run;
+    }
+    s_rtc_wr_run = s_rtc_run;
+    if (s_hist_n) {
+        nvs_set_blob(s_nvs, "hist2", s_hist, sizeof(s_hist));
+    }
+    nvs_set_u8(s_nvs, "rtc_wrun", s_rtc_wr_run);
+    nvs_set_u8(s_nvs, "rtc_run", s_rtc_run);
+    nvs_commit(s_nvs);
+}
+
 /* References before 0.19 claimed +-100 ms; SNTP was up to 0.65 s late. Their intervals still count, for as
  * much as they are worth. */
 static void hist_old_refs(void)
@@ -385,6 +417,15 @@ static void store_init(void)
         s_rtc_wr_net = wnet != 0;
         s_rtc_wr_ms = s_rtc_wr_net ? 650 : 1000;        /* written before 0.19: SNTP was up to 0.65 s late */
         nvs_get_i32(s_nvs, "rtc_wunc", &s_rtc_wr_ms);
+        if (nvs_get_u8(s_nvs, "rtc_run", &s_rtc_run) != ESP_OK) {
+            hist_runs();
+        }
+        nvs_get_u8(s_nvs, "rtc_from", &s_rtc_from);
+        nvs_get_u8(s_nvs, "rtc_wrun", &s_rtc_wr_run);
+        len = sizeof(s_rtc_odd);
+        if (nvs_get_blob(s_nvs, "rtc_odd", &s_rtc_odd, &len) != ESP_OK || len != sizeof(s_rtc_odd)) {
+            memset(&s_rtc_odd, 0, sizeof(s_rtc_odd));
+        }
     }
 }
 
@@ -440,16 +481,20 @@ static void rtc_failed(pcf_status_t st, const char *during)
 static void rtc_fit_refresh(void)
 {
     static cm_rtc_obs_t o[HIST_N];
-    int n = 0;
+    int n = 0, since = 0;
     for (int i = 0; i < s_hist_n; i++) {
         if (s_hist[i].rtc_span_s > 0 && (s_hist[i].fine || s_hist[i].rtc_span_s >= RTC_ROUGH_MIN_S)) {
             o[n].span_s = s_hist[i].rtc_span_s;
             o[n].err_us = (int64_t)s_hist[i].shown_err_ms * 1000;
             o[n].code = s_hist[i].rtc_code;
+            o[n].run = s_hist[i].rtc_run;
             n++;
+            if ((uint8_t)(s_rtc_run - s_hist[i].rtc_run) > (uint8_t)(s_rtc_run - s_rtc_from)) {
+                since = n;
+            }
         }
     }
-    s_rtc_fit = cm_rtc_judge(o, n);
+    s_rtc_fit = cm_rtc_judge(o, n, since);
     int32_t b = cm_rtc_state_bound_ppb(&s_rtc_fit, s_rtc_code);
     if (!s_rtc_code_ok) {                                   /* the chip may hold another code (0 after power loss) */
         int32_t b0 = cm_rtc_state_bound_ppb(&s_rtc_fit, 0);
@@ -464,18 +509,18 @@ static void rtc_trim_ensure(void)
 {
     int code = 0;
     bool m1 = false;
-    if (pcf_offset_get(&code, &m1) && code == s_rtc_code && (m1 || code == 0)) {
-        s_rtc_code_ok = true;
-        return;
+    s_rtc_code_ok = pcf_offset_get(&code, &m1) && code == s_rtc_code && (m1 || code == 0);
+    if (!s_rtc_code_ok) {
+        pcf_status_t st = pcf_offset_set(s_rtc_code);
+        s_rtc_code_ok = st == PCF_OK;
+        if (st != PCF_OK) {
+            evlog_add("rtc_err", "trim", st, s_rtc_code);
+            ESP_LOGW(TAG, "RTC trim %+d: %s", s_rtc_code, pcf_status_text(st));
+        } else {
+            ESP_LOGI(TAG, "RTC trim %+d (%+.1f ppm) set", s_rtc_code, s_rtc_code * CM_RTC_STEP_PPB / -1000.0);
+        }
     }
-    pcf_status_t st = pcf_offset_set(s_rtc_code);
-    s_rtc_code_ok = st == PCF_OK;
-    if (st != PCF_OK) {
-        evlog_add("rtc_err", "trim", st, s_rtc_code);
-        ESP_LOGW(TAG, "RTC trim %+d: %s", s_rtc_code, pcf_status_text(st));
-    } else {
-        ESP_LOGI(TAG, "RTC trim %+d (%+.1f ppm) set", s_rtc_code, s_rtc_code * CM_RTC_STEP_PPB / -1000.0);
-    }
+    pcf_regs(s_rtc_regs);
 }
 
 static void rtc_code_save(void)
@@ -483,6 +528,47 @@ static void rtc_code_save(void)
     if (s_nvs) {
         nvs_set_i8(s_nvs, "rtc_code", (int8_t)s_rtc_code);
         nvs_commit(s_nvs);
+    }
+}
+
+/* The interval that is open now had more than one trim or rate: no check when it closes. */
+static void rtc_iv_drop(void)
+{
+    s_rtc_wr_net = false;
+    if (s_nvs) {
+        nvs_set_u8(s_nvs, "rtc_wnet", 0);
+        nvs_commit(s_nvs);
+    }
+}
+
+/* What the RTC was found with (clock_rtc.h). A new session after a power loss; the trim stays, it is still the same
+ * crystal. After other load capacitors its rate is another one from here on: trim 0 until it is measured. */
+static void rtc_started(const pcf_start_t *st)
+{
+    if (!st->reset && !st->fixed) {
+        return;
+    }
+    evlog_add("rtc_regs", st->reset ? "reset" : st->rate ? "cap_sel" : "set",
+              st->found[0] << 16 | st->found[1] << 8 | st->found[2], st->found[4]);
+    s_rtc_odd.wr_s = s_rtc_wr_s;
+    s_rtc_odd.start = *st;
+    s_rtc_odd.n += s_rtc_odd.n < 255;
+    if (st->reset || st->rate) {
+        s_rtc_run++;
+    }
+    if (st->rate) {
+        s_rtc_from = s_rtc_run;
+    }
+    if (s_nvs) {
+        nvs_set_blob(s_nvs, "rtc_odd", &s_rtc_odd, sizeof(s_rtc_odd));
+        nvs_set_u8(s_nvs, "rtc_run", s_rtc_run);
+        nvs_set_u8(s_nvs, "rtc_from", s_rtc_from);
+        nvs_commit(s_nvs);
+    }
+    if (st->rate && s_rtc_code) {
+        s_rtc_code = 0;
+        rtc_code_save();
+        rtc_iv_drop();
     }
 }
 
@@ -528,10 +614,12 @@ static void rtc_write_now(bool from_net)
         s_rtc_wr_s = now_est() / SEC_US;
         s_rtc_wr_ms = known && unc < HOUR_US ? (int32_t)(unc / 1000 + 1) : -1;
         s_rtc_wr_net = from_net;
+        s_rtc_wr_run = s_rtc_run;
         if (s_nvs) {
             nvs_set_i64(s_nvs, "rtc_wr", s_rtc_wr_s);
             nvs_set_i32(s_nvs, "rtc_wunc", s_rtc_wr_ms);
             nvs_set_u8(s_nvs, "rtc_wnet", from_net ? 1 : 0);
+            nvs_set_u8(s_nvs, "rtc_wrun", s_rtc_wr_run);
             nvs_commit(s_nvs);
         }
         rtc_trim_ensure();
@@ -560,7 +648,8 @@ static void take_reference(int64_t utc, int64_t m, int64_t unc, clock_source_t s
     taskEXIT_CRITICAL(&s_mux);
 
     hist_t h = {.utc_s = utc / SEC_US, .shown_err_ms = (int32_t)(shown / 1000), .src = (uint8_t)src,
-                .q_before = (uint8_t)q_before, .cal_ppb = s_cal.err_ppb, .rtc_code = CM_RTC_CODE_UNKNOWN};
+                .q_before = (uint8_t)q_before, .cal_ppb = s_cal.err_ppb, .rtc_code = CM_RTC_CODE_UNKNOWN,
+                .rtc_run = s_rtc_run};
     if (s_ref.ok) {
         int64_t elapsed = m - s_ref.mono;
         h.obs.sleep_us = slept;
@@ -580,7 +669,9 @@ static void take_reference(int64_t utc, int64_t m, int64_t unc, clock_source_t s
         src_before != CLOCK_SRC_RETAINED && src_before != CLOCK_SRC_MANUAL) {
         h.rtc_span_s = (int32_t)iv->span_s;
         h.rtc_code = (int8_t)iv->code;
-        h.fine = s_rtc_wr_ms >= 0 && s_rtc_wr_ms < 500 && unc < 500000;
+        h.rtc_run = s_rtc_wr_run;
+        h.fine = s_rtc_wr_ms >= 0 && s_rtc_wr_ms < 500 && unc < 500000 &&
+                 (iv->span_s >= 6 * 3600 || s_rtc_wr_ms * 1000LL + unc < iv->span_s * 10);    /* short: 10 ppm */
     }
     s_ref.ok = true;
     s_ref.by_hand = src == CLOCK_SRC_MANUAL;
@@ -857,11 +948,7 @@ static void clock_task(void *arg)
                     hw_begin();
                     rtc_trim_ensure();
                     hw_end();
-                    s_rtc_wr_net = false;                 /* the open interval had the old code */
-                    if (s_nvs) {
-                        nvs_set_u8(s_nvs, "rtc_wnet", 0);
-                        nvs_commit(s_nvs);
-                    }
+                    rtc_iv_drop();                        /* the open interval had the old code */
                     rtc_fit_refresh();
                 }
                 break;
@@ -892,9 +979,11 @@ void clock_init(i2c_master_bus_handle_t bus)
              s_cal.err_ppb / 1000.0, s_cal.sd_ppb / 1000.0, s_cal.source == CM_CAL_SRC_FITTED ? "fitted" : "default",
              s_cal.state == CM_CAL_QUALIFIED ? "qualified" : "not yet qualified", s_hist_n);
     s_auto_on = settings_get_int("auto_sync", CLOCK_AUTO_SYNC_DEFAULT) != 0;
-    s_rtc = pcf_init(bus);
+    static pcf_start_t start;
+    s_rtc = pcf_init(bus, &start);
     if (s_rtc) {
-        rtc_trim_ensure();                          /* the service task is not running yet */
+        rtc_started(&start);                        /* the service task is not running yet */
+        rtc_trim_ensure();
         rtc_fit_refresh();
         ESP_LOGI(TAG, "RTC trim %+d%s; rate bound %.1f ppm%s", s_rtc_code, s_rtc_code_ok ? "" : " NOT SET",
                  s_rtc_bound_ppb / 1000.0, s_rtc_fit.ok ? " (measured)" : " (not measured yet)");
@@ -1165,6 +1254,13 @@ void clock_summary(char *buf, size_t len)
     ADD("\nDaily sync %s, auto-calibration %s", s_auto_on ? "on" : "off", settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT) ? "on" : "off");
 }
 
+static void regs_print(const uint8_t r[PCF_REGS])
+{
+    for (int i = 0; i < PCF_REGS; i++) {
+        printf("%02X%s", r[i], i == 3 || i == 10 ? " " : "");       /* control, time, alarms and timer */
+    }
+}
+
 void clock_history_dump(void)
 {
     printf("CLOCKCAL,fp=%08lx,state=%u,source=%u,err_ppb=%ld,sd_ppb=%ld,passes=%u,board=%s,rtc=%d\n",
@@ -1175,15 +1271,25 @@ void clock_history_dump(void)
                "follows=%d,newest_ok=%d\n",
                s_rtc_code, s_rtc_code_ok, s_rtc_fit.ok, (long)s_rtc_fit.rate_ppb, (long)s_rtc_fit.sd_ppb,
                s_rtc_fit.used, (long)s_rtc_bound_ppb, s_rtc_wr_net, s_rtc_fit.follows, s_rtc_fit.newest_ok);
+        printf("RTCREG,run=%u,from=%u,write_run=%u,now=", s_rtc_run, s_rtc_from, s_rtc_wr_run);
+        regs_print(s_rtc_regs);
+        printf("\nRTCREG,odd_starts=%u", s_rtc_odd.n);
+        if (s_rtc_odd.n) {
+            const pcf_start_t *o = &s_rtc_odd.start;
+            printf(",last=%s,after_write=%lld,found=", o->reset ? "reset" : o->rate ? "cap_sel" : "set",
+                   (long long)s_rtc_odd.wr_s);
+            regs_print(o->found);
+        }
+        printf("\n");
     }
     printf("CLOCKHIST,utc_s,src,q_before,shown_err_ms,sleep_us,awake_us,raw_err_us,ref_unc_us,fp,val,cal_ppb,"
-           "cal_state_after,promoted,mv,rtc_span_s,rtc_code,fine\n");
+           "cal_state_after,promoted,mv,rtc_span_s,rtc_code,fine,rtc_run\n");
     for (int i = 0; i < s_hist_n; i++) {
         const hist_t *h = &s_hist[i];
-        printf("CLOCKHIST,%lld,%u,%u,%ld,%lld,%lld,%lld,%lld,%08lx,%u,%ld,%u,%u,%d,%ld,%d,%u\n", (long long)h->utc_s,
-               h->src, h->q_before, (long)h->shown_err_ms, (long long)h->obs.sleep_us, (long long)h->obs.awake_us,
-               (long long)h->obs.raw_err_us, (long long)h->obs.ref_unc_us, (unsigned long)h->obs.fingerprint, h->val,
-               (long)h->cal_ppb, h->cal_state, h->promoted, h->mv, (long)h->rtc_span_s, h->rtc_code, h->fine);
+        printf("CLOCKHIST,%lld,%u,%u,%ld,%lld,%lld,%lld,%lld,%08lx,%u,%ld,%u,%u,%d,%ld,%d,%u,%u\n",
+               (long long)h->utc_s, h->src, h->q_before, (long)h->shown_err_ms, (long long)h->obs.sleep_us,
+               (long long)h->obs.awake_us, (long long)h->obs.raw_err_us, (long long)h->obs.ref_unc_us,
+               (unsigned long)h->obs.fingerprint, h->val, (long)h->cal_ppb, h->cal_state, h->promoted, h->mv, (long)h->rtc_span_s, h->rtc_code, h->fine, h->rtc_run);
     }
     printf("CLOCKHIST,end\n");
     fflush(stdout);

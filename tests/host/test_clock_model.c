@@ -219,25 +219,25 @@ static void test_learn_other_unit(void)
 
 /* Intervals from the Dec 2026 sync histories (span s, shown error us; trim code 0). */
 static const cm_rtc_obs_t RTC_206[] = {
-    {173160, -4673037, 0}, {247680, -5877374, 0}, {74880, -1403594, 0}, {118440, -2728124, 0},
-    {129240, -2942643, 0}, {27720, -562183, 0},   {59040, -1395586, 0}, {28800, -629321, 0},
-    {59760, -1470114, 0},  {22320, -486852, 0},   {60840, -1623045, 0},
+    {173160, -4673037, 0, 0}, {247680, -5877374, 0, 0}, {74880, -1403594, 0, 0}, {118440, -2728124, 0, 0},
+    {129240, -2942643, 0, 0}, {27720, -562183, 0, 0},   {59040, -1395586, 0, 0}, {28800, -629321, 0, 0},
+    {59760, -1470114, 0, 0},  {22320, -486852, 0, 0},   {60840, -1623045, 0, 0},
 };
 static const cm_rtc_obs_t RTC_175B[] = {
-    {522752, -18819655, 0}, {250290, -9123505, 0}, {71864, -2485885, 0},
-    {40489, -1410043, 0},   {178523, -6481331, 0}, {28876, -854670, 0},
+    {522752, -18819655, 0, 0}, {250290, -9123505, 0, 0}, {71864, -2485885, 0, 0},
+    {40489, -1410043, 0, 0},   {178523, -6481331, 0, 0}, {28876, -854670, 0, 0},
 };
 
 static void test_rtc_fit_real(void)
 {
     int32_t r, sd;
     int used;
-    CHECK(cm_rtc_fit(RTC_206, 11, &r, &sd, &used));
+    CHECK(cm_rtc_fit(RTC_206, 11, 0, &r, &sd, &used));
     printf("  2.06: %+.1f ppm sd %.1f, %d intervals, code %d, bound %.1f ppm\n", r / 1000.0, sd / 1000.0, used,
            cm_rtc_code(r), cm_rtc_bound_ppb(true, r, sd, cm_rtc_code(r)) / 1000.0);
     CHECK(r < -20000 && r > -26000);
     CHECK(cm_rtc_code(r) == -6);
-    CHECK(cm_rtc_fit(RTC_175B, 6, &r, &sd, &used));
+    CHECK(cm_rtc_fit(RTC_175B, 6, 0, &r, &sd, &used));
     printf("  1.75-B: %+.1f ppm sd %.1f, %d intervals, code %d, bound %.1f ppm\n", r / 1000.0, sd / 1000.0, used,
            cm_rtc_code(r), cm_rtc_bound_ppb(true, r, sd, cm_rtc_code(r)) / 1000.0);
     CHECK(r < -32000 && r > -38000);
@@ -249,66 +249,120 @@ static void test_rtc_fit_real(void)
 
 static void test_rtc_fit_rules(void)
 {
+    const int32_t H = 3600;
     int32_t r, sd;
     int used;
     /* one interval, or too little span: no fit */
-    cm_rtc_obs_t one[] = {{86400, -3000000, 0}};
-    CHECK(!cm_rtc_fit(one, 1, &r, &sd, &used));
-    cm_rtc_obs_t shortspan[] = {{5 * 3600, -600000, 0}, {8 * 3600, -900000, 0}};
-    CHECK(!cm_rtc_fit(shortspan, 2, &r, &sd, &used));
+    cm_rtc_obs_t one[] = {{86400, -3000000, 0, 0}};
+    CHECK(!cm_rtc_fit(one, 1, 0, &r, &sd, &used));
+    cm_rtc_obs_t shortspan[] = {{2 * H, -240000, 0, 0}, {11 * H, -1386000, 0, 0}};
+    CHECK(!cm_rtc_fit(shortspan, 2, 0, &r, &sd, &used));
+    shortspan[0] = (cm_rtc_obs_t){4 * H, -504000, 0, 0};
+    CHECK(cm_rtc_fit(shortspan, 2, 0, &r, &sd, &used) && r == -35000);
+    shortspan[1].span_s = 7 * H;
+    CHECK(!cm_rtc_fit(shortspan, 2, 0, &r, &sd, &used));
     /* a new watch's first two checks, 6.5 h apart: enough */
-    cm_rtc_obs_t first[] = {{23400, -819000 + 20000, 0}, {23400, -819000 - 20000, 0}};
-    CHECK(cm_rtc_fit(first, 2, &r, &sd, &used) && r == -35000 && cm_rtc_code(r) == -9);
+    cm_rtc_obs_t first[] = {{23400, -819000 + 20000, 0, 0}, {23400, -819000 - 20000, 0, 0}};
+    CHECK(cm_rtc_fit(first, 2, 0, &r, &sd, &used) && r == -35000 && cm_rtc_code(r) == -9);
     /* short and unknown-code intervals skipped */
-    cm_rtc_obs_t mixed[] = {{3600, -500000, 0}, {86400, -3024000, 0}, {86400, -3024000, CM_RTC_CODE_UNKNOWN},
-                            {86400, -3024000, 0}};
-    CHECK(cm_rtc_fit(mixed, 4, &r, &sd, &used) && used == 2 && r == -35000);
+    cm_rtc_obs_t mixed[] = {{3600, -500000, 0, 0}, {86400, -3024000, 0, 0}, {86400, -3024000, CM_RTC_CODE_UNKNOWN, 0},
+                            {86400, -3024000, 0, 0}};
+    CHECK(cm_rtc_fit(mixed, 4, 0, &r, &sd, &used) && used == 2 && r == -35000);
     /* trimmed intervals give the RTC's own rate back: -35 ppm RTC, code -9 leaves +1.621 ppm */
     int64_t resid = -35000 + 9 * CM_RTC_STEP_PPB;           /* ppb */
-    cm_rtc_obs_t trimmed[] = {{86400, -35000LL * 86400 / 1000, 0}, {172800, resid * 172800 / 1000, -9},
-                              {86400, resid * 86400 / 1000, -9}};
-    CHECK(cm_rtc_fit(trimmed, 3, &r, &sd, &used) && used == 3 && r == -35000 && sd == 0);
+    cm_rtc_obs_t trimmed[] = {{86400, -35000LL * 86400 / 1000, 0, 0}, {172800, resid * 172800 / 1000, -9, 0},
+                              {86400, resid * 86400 / 1000, -9, 0}};
+    CHECK(cm_rtc_fit(trimmed, 3, 0, &r, &sd, &used) && used == 3 && r == -35000 && sd == 0);
     CHECK(cm_rtc_bound_ppb(true, r, sd, -9) == resid + CM_RTC_MIN_BOUND_PPB);
-    /* an interrupted interval (RTC set by hand in between) is dropped as an outlier */
-    cm_rtc_obs_t outl[] = {{86400, -3024000, 0}, {86400, -3024000, 0}, {86400, +20000000, 0}};
-    CHECK(cm_rtc_fit(outl, 3, &r, &sd, &used) && used == 2 && r == -35000);
+    /* an interrupted interval (RTC set by hand in between) is dropped as an outlier, the newest one too */
+    cm_rtc_obs_t outl[] = {{86400, -3024000, 0, 0}, {86400, -3024000, 0, 0}, {86400, +20000000, 0, 0},
+                           {86400, -3024000, 0, 0}};
+    CHECK(cm_rtc_fit(outl, 3, 0, &r, &sd, &used) && used == 2 && r == -35000);
+    CHECK(cm_rtc_fit(outl, 4, 0, &r, &sd, &used) && used == 3 && r == -35000);
+    /* another rate from some day on: two checks that agree are enough, however many there were before */
+    cm_rtc_obs_t step[10];
+    for (int i = 0; i < 10; i++) {
+        step[i] = (cm_rtc_obs_t){86400, (i < 8 ? -23LL : -79LL) * 86400, 0, 0};
+    }
+    CHECK(cm_rtc_fit(step, 9, 0, &r, &sd, &used) && used == 8 && r == -23000);
+    CHECK(cm_rtc_fit(step, 10, 0, &r, &sd, &used) && used == 2 && r == -79000);
+    /* checks from before the registers were put right (since) count only where they agree with a newer one */
+    CHECK(!cm_rtc_fit(step, 10, 10, &r, &sd, &used));
+    cm_rtc_obs_t after[4] = {{86400, -23LL * 86400, 0, 0}, {86400, -79LL * 86400, 0, 0}, {86400, -79LL * 86400, 0, 0},
+                             {23400, -50LL * 23400, 0, 1}};
+    CHECK(!cm_rtc_fit(after, 4, 3, &r, &sd, &used));
+    after[3].err_us = -24LL * 23400;
+    CHECK(cm_rtc_fit(after, 4, 3, &r, &sd, &used) && used == 2 && r < -23000 && r > -24000);
     /* codes: nearest step, clamped */
     CHECK(cm_rtc_code(0) == 0);
     CHECK(cm_rtc_code(2034) == 0 && cm_rtc_code(2035) == 1 && cm_rtc_code(-2035) == -1);
     CHECK(cm_rtc_code(-1000000) == CM_RTC_CODE_MIN && cm_rtc_code(1000000) == CM_RTC_CODE_MAX);
 }
 
-/* What the two watches had in their history on Dec 27 (checks of a day or more), and what comes next. */
+/* What the watches had in their history, and what comes next. */
 static void test_rtc_judge_real(void)
 {
-    /* 1.75-B: 19 s in 6 days without trim, +0.4 s with it */
-    cm_rtc_obs_t b[] = {{522752, -18819000, 0}, {250290, -9123000, 0}, {178523, -6481000, 0},
-                        {669468, -24077000, 0}, {542412, 391000, -9}};
-    cm_rtc_state_t s = cm_rtc_judge(b, 5);
+    /* 1.75-B, Dec 27: 19 s in 6 days without trim, +0.4 s with it */
+    cm_rtc_obs_t b[] = {{522752, -18819000, 0, 0}, {250290, -9123000, 0, 0}, {178523, -6481000, 0, 0},
+                        {669468, -24077000, 0, 0}, {542412, 391000, -9, 0}};
+    cm_rtc_state_t s = cm_rtc_judge(b, 5, 0);
     CHECK(s.ok && s.follows && s.newest_ok && s.used == 5 && s.code == -9);
-    /* 2.06: 29 s lost with the trim on. One bad check: the trim stays, but it is checked again soon */
-    cm_rtc_obs_t a[8] = {{247690, -5877000, 0}, {118597, -2728000, 0}, {129242, -2942000, 0}, {527103, -29053000, -6}};
-    s = cm_rtc_judge(a, 4);
+
+    /* 2.06: three checks at -23 ppm, two batteries later 29 s lost in 6 days with the trim on. One bad check: the
+     * trim stays, and it is checked again soon. */
+    cm_rtc_obs_t a[8] = {{247690, -5877000, 0, 0}, {118597, -2728000, 0, 0}, {129242, -2942000, 0, 0},
+                         {527103, -29053000, -6, 2}};
+    s = cm_rtc_judge(a, 4, 0);
     CHECK(s.ok && s.follows && !s.newest_ok && s.used == 3 && s.code == -6);
     CHECK(cm_rtc_state_bound_ppb(&s, -6) > 55000 && cm_rtc_state_bound_ppb(&s, -6) < 65000);  /* what it just did */
-    /* the next one is fine again: daily */
-    a[4] = (cm_rtc_obs_t){23400, 25000, -6};
-    s = cm_rtc_judge(a, 5);
+    /* had the next one been fine again: lost time, daily checks */
+    a[4] = (cm_rtc_obs_t){23400, 25000, -6, 2};
+    s = cm_rtc_judge(a, 5, 0);
     CHECK(s.ok && s.follows && s.newest_ok && s.used == 4 && s.code == -6);
     CHECK(cm_rtc_state_bound_ppb(&s, -6) < CM_RTC_MIN_BOUND_PPB + CM_RTC_STEP_PPB / 2);
-    a[5] = (cm_rtc_obs_t){86400, 90000, -6};
-    s = cm_rtc_judge(a, 6);
-    CHECK(s.ok && s.follows && s.newest_ok && s.code == -6);
-    /* the same loss again right away: then the trim is what differs from before, and it goes */
-    a[4] = (cm_rtc_obs_t){23400, -55 * 23400, -6};
-    s = cm_rtc_judge(a, 5);
-    CHECK(!s.follows && s.ok && s.used == 3 && s.code == 0 && s.rate_ppb < -22000 && s.rate_ppb > -25000);
-    /* and stays off while the checks without it say the same as before it */
-    a[5] = (cm_rtc_obs_t){23400, -23 * 23400, 0};
-    CHECK(cm_rtc_judge(a, 6).code == 0);
-    a[6] = (cm_rtc_obs_t){23400, -23 * 23400, 0};
-    s = cm_rtc_judge(a, 7);
+    /* it was not (Dec 28): the chip runs at another rate since it lost its power. 0.19.5 took this for a trim
+     * that works backwards. */
+    a[4] = (cm_rtc_obs_t){23551, -1294000, -6, 2};
+    s = cm_rtc_judge(a, 5, 0);
+    CHECK(s.ok && s.follows && s.newest_ok && s.used == 2 && s.code == -20 && s.rate_ppb < -79000 && s.rate_ppb > -80000);
+
+    /* 0.19.5 had set the trim to 0 by then, so the next check shows what the chip does without it.
+     * It follows: -79 ppm. The trim for that rate at once, and it stays while the checks agree. */
+    a[5] = (cm_rtc_obs_t){18000, -79 * 18000, 0, 2};
+    s = cm_rtc_judge(a, 6, 0);
+    CHECK(s.ok && s.follows && s.newest_ok && s.used == 3 && s.code == -20);
+    a[6] = (cm_rtc_obs_t){23400, 2 * 23400, -20, 2};
+    s = cm_rtc_judge(a, 7, 0);
+    CHECK(s.ok && s.follows && s.newest_ok && s.used == 4 && s.code == -20);
+    /* It ignores the trim (-55 either way): no trim is set on one check, none is left after the second. */
+    a[5].err_us = -55 * 18000;
+    s = cm_rtc_judge(a, 6, 0);
+    CHECK(!s.ok && s.follows);
+    a[6] = (cm_rtc_obs_t){23400, -55 * 23400, 0, 2};
+    s = cm_rtc_judge(a, 7, 0);
+    CHECK(!s.follows && s.code == 0);
+    /* It works backwards (-23 without): off as soon as a second check says so. */
+    a[5].err_us = -23 * 18000;
+    CHECK(cm_rtc_judge(a, 6, 0).code == -6);
+    a[6] = (cm_rtc_obs_t){23400, -55 * 23400, -6, 2};
+    s = cm_rtc_judge(a, 7, 0);
+    CHECK(!s.follows && s.code == 0);
+    CHECK(!s.newest_ok && cm_rtc_state_bound_ppb(&s, 0) > 79000);      /* the bound covers what it may do now */
+    a[7] = (cm_rtc_obs_t){23400, -23 * 23400, 0, 2};
+    s = cm_rtc_judge(a, 8, 0);
     CHECK(!s.follows && s.ok && s.newest_ok && s.code == 0);
+
+    /* The registers were wrong and have been put right after a[5]: nothing is set until a check says how the chip
+     * runs now. If that is -23 again, the checks from before the battery change count once more. */
+    a[5].err_us = -79 * 18000;
+    s = cm_rtc_judge(a, 6, 6);
+    CHECK(!s.ok && s.follows && cm_rtc_state_bound_ppb(&s, 0) == CM_RTC_UNTRIMMED_PPB);
+    a[6] = (cm_rtc_obs_t){23400, -23 * 23400, 0, 3};
+    s = cm_rtc_judge(a, 7, 6);
+    CHECK(s.ok && s.follows && s.newest_ok && s.used == 4 && s.code == -6);
+    a[7] = (cm_rtc_obs_t){23400, 1 * 23400, -6, 3};
+    s = cm_rtc_judge(a, 8, 6);
+    CHECK(s.ok && s.follows && s.newest_ok && s.code == -6);
 }
 
 static double rnd1(void) { return rand() / (RAND_MAX + 1.0); }
@@ -323,7 +377,7 @@ static double gauss(void)
 
 /* The loop as clock.c runs it: a check, judge, set the trim, next check after 6.5 h or a day. gain: how far the
  * chip follows its register (1 = as documented). p_loss: share of the checks with lost time in them. At check
- * change_at the crystal moves by change. */
+ * change_at the rate moves by change; cut: because the chip lost its power. */
 typedef struct {
     double days, off_s, plain_s;                /* error of the watch, and of the same watch without a trim */
     double tail;                                /* s a day, worst of the last 10 checks */
@@ -331,7 +385,7 @@ typedef struct {
     int max_code, given_up;
 } loop_t;
 
-static void rtc_loop(loop_t *l, double r0, double gain, double p_loss, int change_at, double change)
+static void rtc_loop(loop_t *l, double r0, double gain, double p_loss, int change_at, double change, bool cut)
 {
     enum { N = 32, CHECKS = 120 };
     cm_rtc_obs_t h[N];
@@ -348,7 +402,7 @@ static void rtc_loop(loop_t *l, double r0, double gain, double p_loss, int chang
             memmove(h, h + 1, sizeof(h[0]) * (N - 1));
             n--;
         }
-        h[n++] = (cm_rtc_obs_t){span, (int64_t)(err / 1000) * 1000, (int8_t)code};
+        h[n++] = (cm_rtc_obs_t){span, (int64_t)(err / 1000) * 1000, (int8_t)code, cut && k >= change_at};
         double day = fabs(seen) * 86400e-9, plain = fabs(r) * 86400e-9;
         l->days += span / 86400.0;
         l->off_s += day * span / 86400;
@@ -356,7 +410,7 @@ static void rtc_loop(loop_t *l, double r0, double gain, double p_loss, int chang
         worse = day > plain + 0.4 ? worse + span / 86400.0 : 0;
         l->worse_days = fmax(l->worse_days, worse);
         l->tail = k >= CHECKS - 10 ? fmax(l->tail, day) : l->tail;
-        cm_rtc_state_t s = cm_rtc_judge(h, n);
+        cm_rtc_state_t s = cm_rtc_judge(h, n, 0);
         soon -= soon > 0;
         if (!s.follows || s.ok) {
             soon = abs(s.code - code) > 1 ? 2 : soon;
@@ -368,12 +422,12 @@ static void rtc_loop(loop_t *l, double r0, double gain, double p_loss, int chang
     }
 }
 
-static loop_t rtc_loops(const char *what, double gain, double p_loss, int change_at)
+static loop_t rtc_loops(const char *what, double gain, double p_loss, int change_at, bool cut)
 {
     loop_t l = {0};
     srand(7);
     for (int i = 0; i < 1000; i++) {
-        rtc_loop(&l, -60000 + 80000 * rnd1(), gain, p_loss, change_at, (i & 1 ? 1 : -1) * (15000 + 60000 * rnd1()));
+        rtc_loop(&l, -60000 + 80000 * rnd1(), gain, p_loss, change_at, (i & 1 ? 1 : -1) * (15000 + 60000 * rnd1()), cut);
     }
     printf("  RTC %-34s %.2f s a day (%.2f without trim), longest worse than without %4.1f days, codes to %d, "
            "given up %d times\n", what, l.off_s / l.days, l.plain_s / l.days, l.worse_days, l.max_code, l.given_up);
@@ -382,17 +436,19 @@ static loop_t rtc_loops(const char *what, double gain, double p_loss, int change
 
 static void test_rtc_loop(void)
 {
-    loop_t l = rtc_loops("as documented:", 1, 0, 0);
+    loop_t l = rtc_loops("as documented:", 1, 0, 0, false);
     CHECK(l.given_up == 0 && l.off_s < 0.1 * l.plain_s && l.tail < 0.9);
-    l = rtc_loops("losing time once in 30 checks:", 1, 0.03, 0);
+    l = rtc_loops("losing time once in 30 checks:", 1, 0.03, 0, false);
     CHECK(l.given_up == 0 && l.off_s < 0.1 * l.plain_s && l.tail < 0.9);
-    l = rtc_loops("with a crystal that changes:", 1, 0, 40);
-    CHECK(l.given_up < 60 && l.off_s < 0.15 * l.plain_s && l.tail < 0.9);
-    l = rtc_loops("that ignores the trim:", 0, 0, 0);
+    l = rtc_loops("with another rate from one day on:", 1, 0, 40, false);
+    CHECK(l.given_up < 60 && l.off_s < 0.08 * l.plain_s && l.tail < 0.9);
+    l = rtc_loops("the same after a power cut:", 1, 0, 40, true);
+    CHECK(l.given_up == 0 && l.off_s < 0.08 * l.plain_s && l.tail < 0.9);
+    l = rtc_loops("that ignores the trim:", 0, 0, 0, false);
     CHECK(l.off_s < 1.01 * l.plain_s && l.max_code < 20);
-    l = rtc_loops("that works backwards:", -1, 0, 0);
+    l = rtc_loops("that works backwards:", -1, 0, 0, false);
     CHECK(l.off_s < 1.1 * l.plain_s && l.max_code < 20 && l.worse_days < 14);
-    l = rtc_loops("backwards and losing time:", -1, 0.03, 0);
+    l = rtc_loops("backwards and losing time:", -1, 0.03, 0, false);
     CHECK(l.off_s < 1.1 * l.plain_s && l.max_code < CM_RTC_CODE_MAX && l.worse_days < 14);
 }
 
