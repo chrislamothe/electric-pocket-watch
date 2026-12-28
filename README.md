@@ -35,7 +35,7 @@ dials, screen off until you wake it, Wi-Fi only for setting the clock. Supported
   on while USB power is connected. After the normal screen-on time it dims to 20 %; a button press
   brightens it again (the first press of either button only brightens). BOOT turns it off as usual. Can be
   turned off in Display settings.
-- **Time sync over Wi-Fi**: at power-on, once a day while the screen is off (more often on the first day,
+- **Time sync over Wi-Fi**: at power-on, once a day while the screen is off or the watch charges (more often on the first day,
   while the watch measures its own clock), and from Settings > Time > Sync now. It uses your saved
   network, or at power-on and by hand an open network if allowed. Wi-Fi is off the rest of the time.
 - **Settings on the watch**: double-press PWR; touch an item, or press PWR to move the highlight
@@ -138,7 +138,8 @@ time in their PCF85063 (see Hardware). Four servers of `pool.ntp.org` are asked,
 measured and taken out, and answers that contradict each other are refused. That should place the time
 within a few hundredths of a second.
 
-- **When**: about 3 s after power-on, once a day while the screen is off, and with **Sync now**.
+- **When**: about 3 s after power-on, once a day while the screen is off or the watch charges, and with
+  **Sync now**.
 - **Learning**: every sync shows how far the watch had drifted, and it corrects for that from then on.
   A new watch syncs after 1, 2, 4... hours at first (6 hours on the boards with a clock chip) until it
   knows its own rate. Setting the time by hand teaches it too, more slowly.

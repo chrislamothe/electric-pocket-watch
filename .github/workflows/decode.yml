@@ -4,14 +4,14 @@ name: decode backtrace
 # that the given build run uploaded (elf-<board>, kept 90 days) or that a release holds (kept for good).
 # Run from the Actions tab or:
 #   gh workflow run decode.yml -f from=RUN_ID -f board=175 -f addrs="0x420e771a 0x420275c1"
-#   gh workflow run decode.yml -f from=v0.19.1 -f board=175 -f addrs="0x420e771a 0x420275c1"
+#   gh workflow run decode.yml -f from=v0.19.2 -f board=175 -f addrs="0x420e771a 0x420275c1"
 # The result is printed in the job log and the job summary.
 
 on:
   workflow_dispatch:
     inputs:
       from:
-        description: Build run ID, or release tag (v0.19.1)
+        description: Build run ID, or release tag (v0.19.2)
         required: true
       board:
         description: Board (175c, 175, 206)

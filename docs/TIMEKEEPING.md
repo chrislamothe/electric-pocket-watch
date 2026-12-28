@@ -462,6 +462,8 @@ Wi-Fi at night [simulated]:
 | -1500 ppm | - | 64 s (the first day away from Wi-Fi, before the first check), then seconds |
 
 Also fixed:
+- The daily sync ran only with the screen off. The screen stays on while charging, so a watch that charged
+  every night next to its Wi-Fi never synced then. It now also runs on the charger once the screen has dimmed.
 - Setting by hand moved the open interval along with the minute buttons, so without Wi-Fi an error of more
   than half a minute between two settings was never learned (+600 ppm unit: about 110 s wrong every two days,
   for ever; now 5 s after the second setting).

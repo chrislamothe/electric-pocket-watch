@@ -624,7 +624,7 @@ static void take_reference(int64_t utc, int64_t m, int64_t unc, clock_source_t s
     if (q_before != CLOCK_UNSET) {
         ESP_LOGI(TAG, "%s reference: the clock showed %+.3f s (%.1f h since the last reference, %.1f h asleep)%s",
                  src == CLOCK_SRC_NETWORK ? "network" : "manual", shown / 1e6,
-                 h.obs.sleep_us ? (h.obs.sleep_us + h.obs.awake_us) / 3.6e9 : 0.0,
+                 (h.obs.sleep_us + h.obs.awake_us) / 3.6e9,
                  h.obs.sleep_us / 3.6e9, v == CM_VAL_PASS ? ", within the calibration" : v == CM_VAL_FAIL ? ", OUTSIDE the calibration" : "");
     }
 }

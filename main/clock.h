@@ -37,8 +37,9 @@
  * predicts the newest interval better (held-out test). On RTC boards it sets the RTC's trim instead.
  *
  * BACKGROUND SYNC. "Daily sync" setting, on by default, every board: saved network only (never open
- * networks), only with the screen off; more often at first, until the watch knows its own rate. Every
- * sync is a recorded reference (history), so it measures the drift rather than hiding it.
+ * networks), only with the screen off or dimmed on the charger; more often at first, until the watch
+ * knows its own rate. Every sync is a recorded reference (history), so it measures the drift rather than
+ * hiding it.
  */
 
 #define CLOCK_AUTO_SYNC_DEFAULT 1

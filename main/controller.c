@@ -338,6 +338,11 @@ static void run_screen_on(void)
                 if (!s_dimmed) {
                     s_bright = settings_get_int("bright", CONFIG_WATCH_BRIGHTNESS);
                 }
+                /* The screen stays on while charging, all night perhaps: the daily sync runs then too, as long
+                 * as nobody is using the watch. */
+                if (s_vbus && (s_dimmed || s_awake_ms == 0) && !settings_ui_is_open()) {
+                    clock_background();
+                }
             }
             bool was_usb = s_vbus;
             vbus_poll();
@@ -480,7 +485,7 @@ static void run_screen_off(void)
     while (!s_screen_on) {
         esp_task_wdt_reset();
         bool w = wait_for_wake();
-        clock_background();                          /* daily sync, if on: only with the screen off */
+        clock_background();                          /* daily sync, if on */
         bool plugged = vbus_poll();
         if (plugged) {
             usb_reannounce();                        /* plugged in during sleep: make the host retry */

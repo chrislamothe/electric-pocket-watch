@@ -70,7 +70,7 @@ jobs:
 
   stable:
     # What the page's stable buttons install, named in site/stable.txt:
-    #   v0.19.1 0.19.1 RUN_ID 175c 175 206   the files that build run made and that were worn on the
+    #   v0.19.2 0.19.2 RUN_ID 175c 175 206   the files that build run made and that were worn on the
     #                                        watches. Kept in a GitHub release (made here the first
     #                                        time, see docs/RELEASING.md) and never rebuilt.
     #   stable-0.8.7 0.8.7 rebuild 175c      from before there were releases: rebuilt from that ref.

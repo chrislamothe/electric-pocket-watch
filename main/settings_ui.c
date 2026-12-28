@@ -15,7 +15,7 @@
  *             ├─ Time ──────┬─ status block (source, accuracy, calibration, last check) - live
  *             │             ├─ Sync now
  *             │             ├─ Set by hand ── +-1 day / hour / minute, seconds to :00 now
- *             │             ├─ Daily sync: On/Off - saved network, screen off
+ *             │             ├─ Daily sync: On/Off - saved network, screen off or charging
  *             │             ├─ Auto-calibrate: On/Off, Reset calibration (1.75C: sleep clock; RTC boards: RTC trim)
  *             ├─ Display ───┬─ Brightness: 20..100 %
  *             │             ├─ Screen on: 5/10/20/30 s / always
@@ -784,7 +784,7 @@ static void build_time(void)
     item(s_list, "Reset calibration", on_cal_reset, NULL);
     item(s_list, "Back", on_to_main, NULL);
     if (!note) {
-        set_status("Auto sync: saved network, screen off only");
+        set_status("Daily sync: saved network, screen off or charging");
     }
 }
 
