@@ -22,9 +22,9 @@
 #include "touch.h"
 #include "clock.h"
 #include "evlog.h"
-#include "hal/usb_serial_jtag_ll.h"
 #include "splash.h"
 #include "lowpower.h"
+#include "usb_link.h"
 
 static const char *TAG = "ctl";
 
@@ -190,18 +190,6 @@ static void screen_off(const char *why)
 
 /* ---------------------------------------------------------------- USB power */
 
-/* USB plugged in while the chip was in light sleep: the host's first enumeration got no answer and
- * Windows reports "USB device not recognized" without retrying. Drop D+ for 150 ms (pull-up off,
- * pull-down on) so the host sees a fresh attach now that the chip is awake. */
-static void usb_reannounce(void)
-{
-    usb_serial_jtag_pull_override_vals_t off = {.dp_pu = false, .dp_pd = true, .dm_pu = false, .dm_pd = true};
-    usb_serial_jtag_ll_phy_enable_pull_override(&off);
-    vTaskDelay(pdMS_TO_TICKS(150));
-    usb_serial_jtag_ll_phy_disable_pull_override();
-    evlog_add("usb_re", "", 0, 0);
-}
-
 /* Returns true when USB power has just been connected. */
 static bool vbus_poll(void)
 {
@@ -349,10 +337,12 @@ static void run_screen_on(void)
                 }
             }
             bool was_usb = s_vbus;
-            vbus_poll();
+            if (vbus_poll()) {
+                usb_link_cable(USB_SCREEN_ON);
+            }
             battery_poll(s_vbus);
+            usb_link_poll(s_vbus);
             if (s_vbus != was_usb) {
-                evlog_add("usb", s_vbus ? "in" : "out", axp_battery_mv(), 0);
                 touch_activity();                    /* plugged or unplugged: restart the timer */
                 restore_from_dim();
                 idle = 0;
@@ -422,20 +412,29 @@ static void wait_buttons_released(int max_ms)
     }
 }
 
-/* USB power cannot wake the chip on any board (the PMIC's interrupt goes nowhere): this is how long a
- * plugged-in cable may go unnoticed. About 0.05 mAh a day; until 0.19 the 1.75 and 2.06 looked only at
- * battery-log samples, 15 min apart. */
+/* USB power cannot wake the chip on any board (the PMIC's interrupt goes nowhere). A computer can, through the data
+ * lines (usb_link.h); for a charger the watch has to look. Not more often than this: the 1.75-B, lying untouched,
+ * drained twice as fast while it woke every second (0.16.2 against 0.17 and 0.18, same battery). So a wake-up takes
+ * up to 5 mC, far more than its 2 ms awake explain, and one a minute up to 2 mAh a day. */
 #define USB_LOOK_US 60000000ULL
 
-/* Light sleep until BOOT (low), the battery-log sample, the look for USB power, or the clock (1.75C
- * sleep cap, daily sync). While USB power is present the watch only idles, so the serial log survives, unless
- * CONFIG_WATCH_SLEEP_ON_USB is set. Returns true when BOOT is pressed. */
+static bool s_by_computer;           /* the last sleep was ended by a computer on the USB cable */
+
+/* Light sleep until BOOT (low), a computer on the USB cable, the battery-log sample, the look for USB power, or the
+ * clock (1.75C sleep cap, daily sync). While USB power is present the watch only idles, so the serial log survives,
+ * unless CONFIG_WATCH_SLEEP_ON_USB is set. Returns true when BOOT is pressed. */
 static bool wait_for_wake(void)
 {
+    s_by_computer = false;
+    bool usb = axp_vbus_good();
+    if (usb != s_vbus) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+        return boot_wake();                          /* plugged or unplugged since the last look: first deal with it */
+    }
 #ifdef CONFIG_WATCH_SLEEP_ON_USB
     bool light = true;
 #else
-    bool light = !axp_vbus_good();
+    bool light = !usb;
 #endif
     if (net_busy()) {
         light = false;                               /* Wi-Fi is in use: idle instead of sleeping */
@@ -458,13 +457,20 @@ static bool wait_for_wake(void)
         }
         esp_sleep_enable_timer_wakeup(wake_us);
         lowpower_sleep_begin();
+        if (!usb && !s_ignore_boot) {
+            usb_link_sleep_begin();
+        }
         esp_err_t r = clock_light_sleep();           /* sleep-clock error removed from the bridge */
         lowpower_sleep_end(r == ESP_OK);
         gpio_wakeup_disable(PIN_BOOT);
+        s_by_computer = usb_link_sleep_end(r);
+        if (s_by_computer) {
+            return boot_wake();
+        }
         if (r == ESP_ERR_INVALID_STATE) {
-            vTaskDelay(pdMS_TO_TICKS(50));           /* clock reading the RTC (up to 1.3 s) */
+            vTaskDelay(pdMS_TO_TICKS(50));           /* clock reading the RTC (up to 1.3 s), or a wake level active */
         } else if (r != ESP_OK) {
-            vTaskDelay(pdMS_TO_TICKS(10));           /* rejected: a wake level was already active */
+            vTaskDelay(pdMS_TO_TICKS(10));
         }
     } else {
         for (int i = 0; i < 20 && !boot_wake(); i++) {
@@ -494,8 +500,9 @@ static void run_screen_off(void)
         bool plugged = vbus_poll();
         battery_poll(s_vbus);
         if (plugged) {
-            usb_reannounce();                        /* plugged in during sleep: make the host retry */
+            usb_link_cable(s_by_computer ? USB_BY_COMPUTER : w ? USB_BY_BOOT : USB_BY_LOOK);
         }
+        usb_link_poll(s_vbus);
         if (plugged && settings_get_int("chg_on", 1)) {
             buttons_sync_and_consume();
             battlog_note_wake(BATTLOG_WAKE_USB);
@@ -519,6 +526,9 @@ void controller_run(void)
         ESP_LOGW(TAG, "main loop not watched: %s", esp_err_to_name(e));
     }
     s_vbus = axp_vbus_good();
+    if (s_vbus) {
+        usb_link_cable(USB_AT_START);
+    }
     screen_on("boot");
     while (1) {
         if (s_screen_on) {

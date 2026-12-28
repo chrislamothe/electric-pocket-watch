@@ -9,3 +9,4 @@ tests/host/test_faces_fav
 tests/host/test_ntp
 tests/host/test_battlog_run
 tests/host/test_battery_model
+tests/host/test_usb_link

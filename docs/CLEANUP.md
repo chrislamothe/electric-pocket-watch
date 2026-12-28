@@ -28,11 +28,12 @@ Kept: crash-decode workflow (`.github/workflows/decode.yml`), the charger settin
 
 | Item | Where | Notes |
 |---|---|---|
-| Event log (RTC-memory ring, 96 entries) and its dump at every boot | `main/evlog.c`, calls throughout | Keep the mechanism; drop chatty events (`btn`, `btn_end`, `off`, `usb_re`, `touch_na`, `wifi_sc`) and the boot-time dump |
+| Event log (RTC-memory ring, 96 entries) and its dump at every boot | `main/evlog.c`, calls throughout | Keep the mechanism; drop chatty events (`btn`, `btn_end`, `off`, `touch_na`, `wifi_sc`) and the boot-time dump |
 | Per-screen-off `off` events | `lowpower.c` | Covered by the battery-log columns |
-| Battery log 15-minute wakes | `main/battlog.c` | ~0.04 mAh/day; hourly would do. Not diagnostics-only any more: `battery.c` learns the battery's curve from it (0.19.4) |
+| Battery log 15-minute wakes | `main/battlog.c` | 0.13 mAh/day at most (up to 5 mC a wake-up, see `USB_LOOK_US`); hourly would do. Not diagnostics-only any more: `battery.c` learns the battery's curve from it (0.19.4) |
 | Interval sleep stats packed into the boot-only `reset/pon/poff` fields (flag 0x10) | `battlog.c` | Replace with a proper record format v2 (versioned) |
 | `SYSTEM` block in the USB log: AXP register dump, I2C scan, heap, raw battery | `battlog.c` `system_dump()`, `axp_dump()` | Keep version/battery/sleep summary; AXP dump and I2C scan diagnostics-only |
+| The last 16 USB cables in NVS (`USBLOG`, two writes a cable) | `main/usb_link.c` | 0.19.5. Drop once every board has shown that a computer finds it asleep; the `usb` events stay |
 | Touch "not answering" event and reset retry | `main/touch.c` | Keep the warning for real I2C errors; drop the retry if it never fires |
 | Verbose `ESP_LOGI` lines | `controller.c` screen ON/OFF with DMA heap figures, `faces.c` battery indicator, `clock.c` reference details | Demote to `ESP_LOGD` |
 
@@ -41,7 +42,8 @@ Kept: crash-decode workflow (`.github/workflows/decode.yml`), the charger settin
 - Crash capture (core dump partition, `CRASH` lines, ELF artifacts in CI).
 - Reference history `CLOCKHIST` and calibration record `CLOCKCAL`.
 - Two-part installer (keeps settings across updates).
-- USB re-announce after a plug-in during sleep.
+- Making sure that a computer finds the watch (`main/usb_link.c`): pull-ups at every start, woken by the computer,
+  appearing again when nothing answers.
 
 ## Other tidy-ups
 

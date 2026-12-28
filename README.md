@@ -35,8 +35,8 @@ dials, screen off until you wake it, Wi-Fi only for setting the clock. Supported
   from the last run from full to empty; until then it uses the curve of the battery the board comes with. A
   full charge from below 20 % also measures what the battery really holds, and Settings > System then shows
   "About 130 of 230 mAh left". Both start again when the battery is changed.
-- **Charging**: plugging in turns the screen on (within a minute if the watch was asleep), and it stays
-  on while USB power is connected. After the normal screen-on time it dims to 20 %; a button press
+- **Charging**: plugging in turns the screen on (at once on a computer, within a minute on a charger if the
+  watch was asleep), and it stays on while USB power is connected. After the normal screen-on time it dims to 20 %; a button press
   brightens it again (the first press of either button only brightens). BOOT turns it off as usual. Can be
   turned off in Display settings.
 - **Time sync over Wi-Fi**: at power-on, once a day while the screen is off or the watch charges (more often on the first day,
@@ -81,8 +81,9 @@ Board differences the firmware handles (details in [boards/README.md](boards/REA
 ### From the browser (recommended)
 
 1. Open <https://chrislamothe.github.io/electric-pocket-watch/> in Chrome or Edge on a computer.
-2. Plug the watch in with a USB-C **data** cable, press BOOT to wake it and click the button for **your
-   board**. Pick the port that shows as *USB JTAG/serial debug unit*.
+2. Press BOOT so that the screen is on, plug the watch in with a USB-C **data** cable and click the button
+   for **your board**. Pick the port that shows as *USB JTAG/serial debug unit*. No port? See *Not found by
+   the computer* under [Status and known limits](#status-and-known-limits).
 3. Choose **Install**. When it finishes, the page asks for your Wi-Fi network and password. The
    watch joins once, sets its clock and turns Wi-Fi off again.
 
@@ -204,6 +205,7 @@ main/
   display.c         panel + LVGL start-up; display_dma.c: preallocated strip buffer
   lowpower.c        panel deep standby and wake, sleep statistics
   touch.c           touch controller, awake only while Settings is open
+  usb_link.c        makes sure a computer finds the watch, also asleep; usb_link_step.h, usb_link_pulls.h (tests/host)
   axp.c             AXP2101: battery, charger, power key, power off
   battery.c         the attached battery: its size, measured while it charges, and its voltage curve
   battery_model.c   the arithmetic of it, without hardware (tests/host)
@@ -212,7 +214,7 @@ main/
   battlog.c         battery log in its own flash partition (battlog_run.h: runs in it); evlog.c: recent events; crashlog.c: last crash
   fonts/            Abril Fatface digits for the railroad dials (generated with lv_font_conv)
 site/               install page, manifest, and stable.txt: which version is the stable one
-tests/host/         clock, network time, battery and favorite faces tests, run on a PC: make -C tests/host
+tests/host/         clock, network time, battery, USB and favorite faces tests, run on a PC: make -C tests/host
 tools/              CI: stable.sh, site.sh; wifi.py: command-line Improv client, for debugging
 docs/               timekeeping measurements and design, making a version stable, cleanup list
 ```
@@ -255,8 +257,13 @@ docs/               timekeeping measurements and design, making a version stable
   battery and on a 500 mAh cell in the 2.06. The curve learned from one run was within 4 points on the next run
   of the same battery. A battery of another make is off like that until its first run from full to empty.
 - **Time zone**: US Pacific only.
-- **USB while asleep**: no board can be woken by the cable. The watch looks for it once a minute (every
-  30 s on the 1.75C); BOOT wakes it at once.
+- **USB while asleep**: USB power cannot wake any of the boards. Since 0.19.5 a computer can: it resets the USB data
+  lines when it sees the watch, and that wakes it. If no computer answers, the watch leaves the bus and comes back,
+  up to four times. A charger does neither, so the watch looks for USB power once a minute (every 30 s on the 1.75C).
+  So far this has run in simulation only, not on the boards.
+- **Not found by the computer** (0.16.3 to 0.19.4): plugged in with the screen off, those versions switch their USB
+  pull-up off and never on again. Another cable, another port or a restart does not help, only cutting the power: hold
+  PWR for about 8 seconds, then press it. To avoid it: BOOT first, then the cable.
 - **Screen-off power**: the display panel is in deep standby (its memory is lost; on wake it is reset,
   re-initialised and redrawn before it lights, about 0.2 s), the touch, motion and audio chips are powered
   down or asleep, and the processor is in light sleep. Settings > System shows how much of the

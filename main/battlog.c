@@ -20,6 +20,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "axp.h"
+#include "usb_link.h"
 
 static const char *TAG = "battlog";
 
@@ -276,6 +277,7 @@ static void system_dump(void)
         }
     }
     printf("\n");
+    usb_link_dump();
     lowpower_dump();
     battlog_summary(buf, sizeof(buf));
     print_block(buf);

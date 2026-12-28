@@ -36,6 +36,7 @@
 #include "settings.h"
 #include "settings_ui.h"
 #include "splash.h"
+#include "usb_link.h"
 #include "version.h"
 #include "clock.h"
 
@@ -96,6 +97,7 @@ static void boot_sync_task(void *arg)
 void app_main(void)
 {
     improv_start();                             /* USB serial driver first: console goes through it */
+    usb_link_init();                            /* and a computer must be able to see the watch */
     ESP_LOGI(TAG, "%s %s for %s (built %s %s)", WATCH_NAME, WATCH_VERSION, BOARD_NAME, __DATE__, __TIME__);
     evlog_add("boot", WATCH_VERSION, esp_reset_reason(), 0);
     crashlog_boot();                            /* after a panic or watchdog: what crashed */
