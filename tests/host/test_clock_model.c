@@ -151,7 +151,7 @@ static void test_fit(void)
     int32_t e, sd;
     CHECK(cm_fit(o + 1, 4, FP, &e, &sd));                         /* the 0.4 h interval is ignored */
     CHECK(abs(e - (-7020000)) < 2000);
-    CHECK(sd >= CM_FIT_MIN_SD_PPB && sd < 30000);
+    CHECK(sd >= CM_FIT_MIN_SD_PPB && sd < CM_FIT_MIN_SD_PPB + 5000);
     CHECK(cm_fit(o + 1, 1, FP, &e, &sd) && abs(e + 7000000) < 100 && sd == CM_FIT_ONE_SD_PPB);   /* one is a start */
     CHECK(!cm_fit(o + 4, 1, FP, &e, &sd));                        /* nothing usable */
     CHECK(!cm_fit(o, 5, FP + 1, &e, &sd));                        /* other configuration */

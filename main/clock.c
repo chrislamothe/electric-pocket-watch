@@ -34,6 +34,7 @@ static const char *TAG = "clock";
 #define MANUAL_SESSION_US   (10LL * 60 * SEC_US)    /* the buttons still correct the setting just made */
 #define RETAIN_MAX_US       (10LL * 60 * SEC_US)    /* reset gap accepted for retained time */
 #define AUTO_SYNC_US        (24 * HOUR_US)
+#define AUTO_SYNC_NO_RTC_US (6 * HOUR_US)           /* 1.75C: its sleep clock follows the temperature, 2-4 s a day */
 #define AUTO_RETRY_US       ((s_rtc ? 6 : 2) * HOUR_US)     /* after a failed sync; the RTC can wait longer */
 #define RTC_WRITE_DELAY_US  (3LL * SEC_US)          /* manual changes: write once they settle */
 #define HIST_N              32
@@ -137,7 +138,8 @@ typedef struct {
                                 * write (0 = not an RTC check) */
     int8_t rtc_code;           /* trim code in effect over that span */
     uint8_t fine;              /* both ends of the span measured by ntp.c (0.19), not late by up to 0.65 s */
-    uint8_t pad2[2];
+    int16_t temp_c10;          /* mean temperature of the PMIC while asleep since the last record, 0.1 C (0.20.2);
+                                * 0 = none */
 } hist_t;
 
 /* 0.17 layout (NVS "hist"), converted once at start-up. */
@@ -152,6 +154,7 @@ typedef struct {
 } hist_v1_t;
 static hist_t s_hist[HIST_N];
 static int s_hist_n;
+static int32_t s_temp_sum, s_temp_n;            /* readings since the last record (s_mux) */
 
 /* Survives ESP32 resets (not power-off), like the libc clock it is checked against. */
 #define KEEP_MAGIC 0x434C4B36u
@@ -418,6 +421,10 @@ static void store_init(void)
     size_t len = sizeof(c);
     if (s_nvs && nvs_get_blob(s_nvs, "cal", &c, &len) == ESP_OK && len == sizeof(c) && cm_cal_valid(&c) &&
         c.fingerprint == s_fp && c.source != CM_CAL_SRC_DEFAULT) {   /* a stored default: today's default */
+        if (c.sd_ppb < CM_FIT_MIN_SD_PPB) {             /* before 0.20.2 it claimed 25 ppm */
+            c.sd_ppb = CM_FIT_MIN_SD_PPB;
+            cm_cal_seal(&c);
+        }
         cal_set(&c, false);
     } else {
         c = cal_default();
@@ -455,14 +462,20 @@ static void store_init(void)
     }
 }
 
-/* Which record makes room for a new one: the oldest that is too short to say anything about the clock's rate, else
- * the oldest. Every restart adds a short one, and in Dec 2026 they had pushed all useful checks out of a 2.06.
- * The newest eight stay whatever they are, for the log. */
+/* Too short to say anything about the clock's rate. */
+static bool hist_short(const hist_t *h)
+{
+    return s_rtc ? h->rtc_span_s < 3 * 3600 && h->obs.sleep_us + h->obs.awake_us < 3 * HOUR_US
+                 : h->obs.sleep_us < CM_MIN_OBS_SLEEP_US;
+}
+
+/* Which record makes room for a new one: the oldest that says nothing, else the oldest. Every restart adds a short
+ * one, and in Dec 2026 they had pushed all useful checks out of a 2.06. The newest eight stay whatever they are, for
+ * the log. */
 static int hist_victim(void)
 {
     for (int i = 0; i < HIST_N - 8; i++) {
-        const hist_t *h = &s_hist[i];
-        if (h->rtc_span_s < 3 * 3600 && h->obs.sleep_us + h->obs.awake_us < 3 * HOUR_US) {
+        if (hist_short(&s_hist[i])) {
             return i;
         }
     }
@@ -724,6 +737,12 @@ static void take_reference(int64_t utc, int64_t m, int64_t unc, clock_source_t s
         return;
     }
 
+    taskENTER_CRITICAL(&s_mux);
+    int32_t temp_sum = s_temp_sum, temp_n = s_temp_n;
+    s_temp_sum = s_temp_n = 0;
+    taskEXIT_CRITICAL(&s_mux);
+    h.temp_c10 = (int16_t)(temp_n ? temp_sum / temp_n : 0);
+
     cm_val_t v = h.obs.sleep_us ? cm_validate(&s_cal, &h.obs) : CM_VAL_SKIP;
     h.val = (uint8_t)v;
     if (!s_rtc && v != CM_VAL_SKIP) {
@@ -826,20 +845,36 @@ static void rtc_refine(void)
     }
 }
 
-/* Daily; sooner while the watch is still learning its own rate: after 1, 2, 4... hours on the 1.75C, after
- * 6.5 h (long enough for a trim check, CM_RTC_MIN_SPAN_S) on RTC boards, there also twice after a new trim
- * and after a check that does not fit the others (lost time, or a real change?). last_us: the interval that
- * this sync closed. */
+/* Daily with a clock chip, every 6 h without; sooner while the watch is still learning its own rate: after 1, 2, 4
+ * hours on the 1.75C, after 6.5 h (long enough for a trim check, CM_RTC_MIN_SPAN_S) on RTC boards, there also twice
+ * after a new trim and after a check that does not fit the others (lost time, or a real change?). last_us: the
+ * interval that this sync closed. */
 static int64_t next_sync_in(int64_t last_us)
 {
     if (s_rtc) {
         return s_rtc_fit.ok && s_rtc_fit.newest_ok && !s_rtc_soon ? AUTO_SYNC_US : 13 * HOUR_US / 2;
     }
     if (s_cal.state == CM_CAL_QUALIFIED) {
-        return AUTO_SYNC_US;
+        return AUTO_SYNC_NO_RTC_US;
     }
     int64_t t = 2 * last_us;
-    return t < HOUR_US ? HOUR_US : t > AUTO_SYNC_US ? AUTO_SYNC_US : t;
+    return t < HOUR_US ? HOUR_US : t > AUTO_SYNC_NO_RTC_US ? AUTO_SYNC_NO_RTC_US : t;
+}
+
+void clock_note_temp(int16_t c10)
+{
+    if (c10 == INT16_MIN) {
+        return;
+    }
+    taskENTER_CRITICAL(&s_mux);
+    s_temp_sum += c10;
+    s_temp_n++;
+    taskEXIT_CRITICAL(&s_mux);
+}
+
+int clock_auto_sync_hours(void)
+{
+    return (int)((s_rtc ? AUTO_SYNC_US : AUTO_SYNC_NO_RTC_US) / HOUR_US);
 }
 
 static bool apply_network(int64_t utc, int64_t m, int64_t unc)
@@ -1157,7 +1192,7 @@ static void auto_sync_task(void *arg)
      * queues: same service queue. */
     clock_display_wake();
     net_result_t r = net_sync_time_ex(false);          /* saved network only */
-    ESP_LOGI(TAG, "daily sync: %s", net_result_text(r));
+    ESP_LOGI(TAG, "auto sync: %s", net_result_text(r));
     if (r != NET_OK && r != NET_OK_OPEN) {
         s_next_auto = mono() + AUTO_RETRY_US;
     }
@@ -1292,7 +1327,7 @@ void clock_summary(char *buf, size_t len)
             break;
         }
     }
-    ADD("\nDaily sync %s, auto-calibration %s", s_auto_on ? "on" : "off", settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT) ? "on" : "off");
+    ADD("\nAuto sync %s, auto-calibration %s", s_auto_on ? "on" : "off", settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT) ? "on" : "off");
 }
 
 static void regs_print(const uint8_t r[PCF_REGS])
@@ -1324,13 +1359,18 @@ void clock_history_dump(void)
         printf("\n");
     }
     printf("CLOCKHIST,utc_s,src,q_before,shown_err_ms,sleep_us,awake_us,raw_err_us,ref_unc_us,fp,val,cal_ppb,"
-           "cal_state_after,promoted,mv,rtc_span_s,rtc_code,fine,rtc_run\n");
+           "cal_state_after,promoted,mv,rtc_span_s,rtc_code,fine,rtc_run,temp_c\n");
     for (int i = 0; i < s_hist_n; i++) {
         const hist_t *h = &s_hist[i];
-        printf("CLOCKHIST,%lld,%u,%u,%ld,%lld,%lld,%lld,%lld,%08lx,%u,%ld,%u,%u,%d,%ld,%d,%u,%u\n",
+        char temp[12] = "";
+        if (h->temp_c10) {
+            snprintf(temp, sizeof(temp), "%.1f", h->temp_c10 / 10.0);
+        }
+        printf("CLOCKHIST,%lld,%u,%u,%ld,%lld,%lld,%lld,%lld,%08lx,%u,%ld,%u,%u,%d,%ld,%d,%u,%u,%s\n",
                (long long)h->utc_s, h->src, h->q_before, (long)h->shown_err_ms, (long long)h->obs.sleep_us,
                (long long)h->obs.awake_us, (long long)h->obs.raw_err_us, (long long)h->obs.ref_unc_us,
-               (unsigned long)h->obs.fingerprint, h->val, (long)h->cal_ppb, h->cal_state, h->promoted, h->mv, (long)h->rtc_span_s, h->rtc_code, h->fine, h->rtc_run);
+               (unsigned long)h->obs.fingerprint, h->val, (long)h->cal_ppb, h->cal_state, h->promoted, h->mv, (long)h->rtc_span_s, h->rtc_code, h->fine, h->rtc_run,
+               temp);
     }
     printf("CLOCKHIST,end\n");
     fflush(stdout);

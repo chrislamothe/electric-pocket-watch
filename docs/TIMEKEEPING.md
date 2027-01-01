@@ -620,3 +620,43 @@ oldest. On the 2.06 restarts had pushed out every check from before the battery 
 0.20.1: a watch that is not set starts setting by hand from the day its firmware was built. With steps of a day that
 would have taken hundreds of presses on a version a year old, so there are months now. Changing the day or the month
 leaves the hands where they are, also across a clock change.
+
+## 0.20.2: the 1.75C asks for the time every 6 hours (2026-12-31)
+
+The 1.75C's own checks since Dec 7, each an interval of 1 to 24 h between two network times [measured]. e is the sleep
+clock's error, "off" what was left of it after the correction in use:
+
+| Interval | e | Off | A day |
+|---|---|---|---|
+| Dec 21 to 24, 3 x 24 h, hardly touched | -7485, -7454, -7467 ppm | -5, +27, +13 ppm | -0.4, +2.3, +1.1 s |
+| Dec 28 9:18 to 13:28, 4 h, in use | -7455, -7442, -7444 ppm | +25, +28, +26 ppm | +2.1, +2.4, +2.2 s |
+| Dec 28 13:28 to Dec 29 10:31, lying | -7513 ppm | -43 ppm | -3.7 s |
+| Dec 29 to 31, 2 x 24 h, lying | -7500, -7507 ppm | -31, -38 ppm | -2.6, -3.3 s |
+
+All within what the watch claimed, and within 5 s a day, but the rate moves by 70 ppm (6 s a day) between one state and
+the other. None of the ways to learn it does better than 2-2.5 s a day on this series (the last value, the mean of all,
+the last four): it is the oscillator. Temperature is the likely cause [inferred]: the cold-pack run above gave +4 to
++5 ppm a degree, which makes the difference 14 degrees, a pocket against a cool room. Not proven: the watch did not
+record a temperature, and run 6 saw none of it within its 1.5 degrees.
+
+What changed:
+
+- Sync every 6 h instead of daily on the 1.75C (`AUTO_SYNC_NO_RTC_US`), so the same rate error has a quarter of the time.
+  One takes about 5 s of Wi-Fi, 0.2 mAh: under 1 % of the battery for the three more a day. Away from the saved network
+  nothing changes but two or three failed attempts.
+- The record claims at least 35 ppm (1 sd; it was 25): the 14 intervals were 27 ppm off on average, 43 at most.
+- The history keeps the mean temperature of the power chip for every interval (`temp_c` in `CLOCKHIST`, one reading
+  every 15 min while asleep, with the battery record). If the rate follows it, a later version can correct for it.
+
+The learning loop on its own (the real `clock_model.c`), 60 watches over 45 days each, +4.5 ppm a degree, 18 C lying and
+30 C in the pocket by day; the error found at the syncs, typical (rms) and worst [simulated]:
+
+| The watch is | 0.20.1, always in range | 0.20.2, always in range | 0.20.1, out 8 to 18 h | 0.20.2, out 8 to 18 h |
+|---|---|---|---|---|
+| lying | 0.5 s, 1.7 s | 0.1 s, 0.5 s | 0.5 s, 1.7 s | 0.2 s, 1.2 s |
+| carried one day in three | 1.5 s, 3.4 s | 0.5 s, 1.6 s | 1.5 s, 3.6 s | 0.8 s, 2.9 s |
+| carried every day | 0.5 s, 1.7 s | 0.5 s, 1.0 s | 0.5 s, 1.8 s | 0.7 s, 1.9 s |
+| two weeks lying, two carried | 1.2 s, 3.9 s | 0.4 s, 1.5 s | 1.2 s, 4.1 s | 0.6 s, 2.9 s |
+| 20 ppm from day to day, whatever the cause | 1.7 s, 6.6 s | 0.3 s, 1.6 s | 1.7 s, 6.1 s | 0.5 s, 3.1 s |
+
+No check fell outside what the watch claimed. Averaging over 8 or 12 intervals instead of 4 changes nothing worth having.

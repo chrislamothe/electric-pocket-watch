@@ -37,6 +37,8 @@ Kept: crash-decode workflow (`.github/workflows/decode.yml`), the charger settin
 | `SYSTEM` block in the USB log: AXP register dump, I2C scan, heap, raw battery | `battlog.c` `system_dump()`, `axp_dump()` | Keep version/battery/sleep summary; AXP dump and I2C scan diagnostics-only |
 | The last 16 USB cables in NVS (`USBLOG`, two writes a cable) | `main/usb_link.c` | 0.19.5. Drop once every board has shown that a computer finds it asleep; the `usb` events stay |
 | The clock chip's registers in the log (`RTCREG`) and the last odd start in NVS (`rtc_odd`) | `main/clock.c` | 0.19.6. Drop once it is clear what a battery change does to the chip; the check itself stays (`clock_rtc.c`) |
+| The temperature with every clock check (`temp_c` in `CLOCKHIST`), one reading every 15 min while asleep | `main/clock.c`, `controller.c`, `axp_die_temp_c10()` | 0.20.2. Drop if the 1.75C's rate does not follow it; else it becomes the input of a correction |
+| `BATTPACE` line in the USB log | `main/battery.c` | 0.20.2. Drop once the percentage while charging has been seen right on every board |
 | Touch "not answering" event | `main/touch.c` | Keep the warning and the reset retry: it fired on the 2.06 on Dec 28 (menu open for 3 min) and brought the touch back |
 | Verbose `ESP_LOGI` lines | `controller.c` screen ON/OFF with DMA heap figures, `faces.c` battery indicator, `clock.c` reference details | Demote to `ESP_LOGD` |
 

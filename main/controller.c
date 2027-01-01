@@ -330,7 +330,7 @@ static void run_screen_on(void)
                 if (!s_dimmed) {
                     s_bright = settings_get_int("bright", CONFIG_WATCH_BRIGHTNESS);
                 }
-                /* The screen stays on while charging, all night perhaps: the daily sync runs then too, as long
+                /* The screen stays on while charging, all night perhaps: the auto sync runs then too, as long
                  * as nobody is using the watch. */
                 if (s_vbus && (s_dimmed || s_awake_ms == 0) && !settings_ui_is_open()) {
                     clock_background();
@@ -421,7 +421,7 @@ static void wait_buttons_released(int max_ms)
 static bool s_by_computer;           /* the last sleep was ended by a computer on the USB cable */
 
 /* Light sleep until BOOT (low), a computer on the USB cable, the battery-log sample, the look for USB power, or the
- * clock (1.75C sleep cap, daily sync). While USB power is present the watch only idles, so the serial log survives,
+ * clock (1.75C sleep cap, auto sync). While USB power is present the watch only idles, so the serial log survives,
  * unless CONFIG_WATCH_SLEEP_ON_USB is set. Returns true when BOOT is pressed. */
 static bool wait_for_wake(void)
 {
@@ -481,6 +481,9 @@ static bool wait_for_wake(void)
     if (!w && battlog_due()) {
         battlog_sample(light ? "sleep" : "idle");
         check_empty(axp_rest_mv());
+        if (light) {
+            clock_note_temp(axp_die_temp_c10());     /* the sleep clock's rate depends on it */
+        }
     }
     return w;
 }
@@ -496,7 +499,7 @@ static void run_screen_off(void)
     while (!s_screen_on) {
         esp_task_wdt_reset();
         bool w = wait_for_wake();
-        clock_background();                          /* daily sync, if on */
+        clock_background();                          /* auto sync, if on and due */
         bool plugged = vbus_poll();
         battery_poll(s_vbus);
         if (plugged) {

@@ -247,10 +247,165 @@ static void test_points(void)
     CHECK(run_point(&b, &c, BM_SCREEN_FACTOR, &used) == 0 && used == 900 + 900 * BM_SCREEN_FACTOR);
 }
 
+/* Charges out of the battery logs of December 2026: charge left at the plug (voltage before it on the battery's own
+ * curve), current set, when the falling tail began and the charger was done (seconds), and the PMIC's percentage. */
+typedef struct {
+    const char *name;
+    int battery, start_pct, icc_ma, tail_at, done;
+    short gauge[12][2];
+} real_charge_t;
+static const real_charge_t CHARGES[] = {
+    {"1.75C, 2.06's cell, Dec 27", 0, 4, 200, 3570, 5100, {{1, 3}, {41, 3}, {941, 20}, {1841, 32}, {2741, 50}, {3642, 77}, {4542, 93}}},
+    {"1.75C, 2.06's cell, Dec 29", 0, 53, 200, 1090, 3181, {{1, 35}, {58, 35}, {164, 37}, {1066, 64}, {1966, 87}, {2866, 98}}},
+    {"1.75C, own cell, Dec 9", 1, 64, 200, 3090, 4300, {{1, 70}, {900, 79}, {1800, 88}, {2700, 96}, {3600, 100}}},
+    {"1.75C, own cell, Dec 13", 1, 47, 200, 4340, 6900, {{1, 29}, {900, 40}, {1800, 58}, {2700, 75}, {3600, 88}, {4500, 97}, {5400, 100}}},
+    {"2.06, new cell, Dec 27", 2, 12, 200, 5070, 6900, {{1, 23}, {60, 25}, {960, 38}, {1860, 55}, {2760, 69}, {3660, 80}, {4560, 84}, {4640, 89}, {5500, 95}}},
+    {"2.06, new cell, Dec 28", 2, 81, 200, 860, 3513, {{1, 91}, {900, 97}, {1800, 100}}},
+    {"2.06, stock, Dec 11", 3, 0, 200, 2720, 4200, {{1, 1}, {70, 13}, {970, 28}, {1870, 45}, {2770, 71}, {3670, 100}}},
+    {"2.06, stock, Dec 13", 3, 0, 200, 3490, 4200, {{1, 1}, {900, 20}, {1800, 34}, {2700, 55}, {3600, 100}}},
+    {"1.75B, Dec 6", 4, 3, 400, 7870, 10000, {{1, 4}, {900, 16}, {960, 19}, {1900, 34}, {2800, 51}, {3700, 67}, {4600, 79}, {5500, 88}, {6400, 96}, {7300, 100}}},
+};
+
+static int gauge_at(const real_charge_t *c, int t)
+{
+    int i = 0;
+    while (i + 1 < N(c->gauge) && c->gauge[i + 1][0] && c->gauge[i + 1][0] <= t) {
+        i++;
+    }
+    if (i + 1 == N(c->gauge) || !c->gauge[i + 1][0] || t < c->gauge[i][0]) {
+        return c->gauge[i][1];
+    }
+    return c->gauge[i][1] + (c->gauge[i + 1][1] - c->gauge[i][1]) * (t - c->gauge[i][0]) / (c->gauge[i + 1][0] - c->gauge[i][0]);
+}
+
+static bm_charge_t charge_at(const real_charge_t *c, int t)
+{
+    return (bm_charge_t){.start_pct = (int16_t)c->start_pct, .icc_ma = (int16_t)c->icc_ma, .iterm_ma = 25,
+                         .cc_s = (uint32_t)(t < c->tail_at ? t : c->tail_at), .cv_s = (uint32_t)(t < c->tail_at ? 0 : t - c->tail_at)};
+}
+
+/* Charge left t seconds in, knowing when this charge ended: constant current, then the exponential tail. */
+static double charge_left(const real_charge_t *c, int t)
+{
+    double r = 25.0 / c->icc_ma, tau = (c->done - c->tail_at) / -log(r);
+    double all = c->tail_at + tau * (1 - r);
+    double in = t < c->tail_at ? t : c->tail_at + tau * (1 - exp(-(t - c->tail_at) / tau));
+    return c->start_pct + (100 - c->start_pct) * in / all;
+}
+
+/* The percentage over a whole charge, as battery.c shows it; returns the worst error, *rms the typical one. */
+static double follow(const real_charge_t *c, const bm_pace_t *p, double *rms, double *gauge_worst)
+{
+    double worst = 0, sum = 0, gw = 0;
+    int shown = -1, n = 0;
+    for (int t = 0; t < c->done; t += 10, n++) {
+        bm_charge_t now = charge_at(c, t);
+        int pct = bm_charge_percent(&now, p, gauge_at(c, 0), gauge_at(c, t));
+        CHECK(pct >= 0 && pct <= 99);
+        shown = pct > shown ? pct : shown;
+        if (t == 0) {
+            CHECK(pct == c->start_pct);                 /* nothing jumps when it is plugged in */
+        }
+        double e = shown - charge_left(c, t), g = gauge_at(c, t) - charge_left(c, t);
+        worst = fabs(e) > fabs(worst) ? e : worst;
+        gw = fabs(g) > fabs(gw) ? g : gw;
+        sum += e * e;
+    }
+    CHECK(shown >= 93);                                 /* and little is left to jump at the end */
+    *rms = sqrt(sum / n);
+    *gauge_worst = gw;
+    return worst;
+}
+
+static void test_progress(void)
+{
+    static const bm_pace_t none;
+    double sum_known = 0, sum_first = 0;
+    int n_known = 0;
+    for (int i = 0; i < N(CHARGES); i++) {
+        const real_charge_t *c = &CHARGES[i];
+        double rms, gw, worst = follow(c, &none, &rms, &gw);    /* the first charge of a battery: by the PMIC's steps */
+        printf("  %-28s from %2d%%: PMIC %+3.0f, first charge %+3.0f (rms %.0f)", c->name, c->start_pct, gw, worst, rms);
+        CHECK(fabs(worst) < 27 && fabs(worst) <= fabs(gw) + 3);
+        sum_first += rms;
+        for (int k = 0; k < N(CHARGES); k++) {                  /* and after another charge of the same battery */
+            if (k == i || CHARGES[k].battery != c->battery) {
+                continue;
+            }
+            bm_pace_t p = none;
+            bm_charge_t done = charge_at(&CHARGES[k], CHARGES[k].done);
+            if (!bm_pace_add(&p, &done)) {
+                CHECK(CHARGES[k].start_pct > BM_PACE_START_MAX_PCT);
+                continue;
+            }
+            worst = follow(c, &p, &rms, &gw);
+            printf(", later ones %+3.0f (rms %.0f)", worst, rms);
+            CHECK(fabs(worst) <= 12 && rms <= 8);
+            sum_known += rms;
+            n_known++;
+        }
+        printf("\n");
+    }
+    CHECK(n_known >= 6 && sum_known / n_known < 5 && sum_first / N(CHARGES) < 9);
+
+    /* what it must not do, over made-up charges: fall back, pass 99, jump at the plug */
+    for (int start = -1; start <= 100; start++) {
+        for (int pace = 0; pace < 4; pace++) {
+            bm_pace_t p = {.full_s = (uint32_t)(pace * 4000), .tail_s = (uint32_t)(pace * 900)};
+            int last = -1;
+            for (int t = 0; t < 20000; t += 50) {
+                bm_charge_t c = {.start_pct = (int16_t)start, .icc_ma = 200, .iterm_ma = 25,
+                                 .cc_s = (uint32_t)(t < 9000 ? t : 9000), .cv_s = (uint32_t)(t < 9000 ? 0 : t - 9000)};
+                int pct = bm_charge_percent(&c, &p, 20, 20 + t / 200);
+                if (start < 0) {
+                    CHECK(pct == -1);
+                    continue;
+                }
+                CHECK(pct >= (start > 99 ? 99 : start) && pct <= 99 && pct >= last);
+                CHECK(t > 0 || pct == (start > 99 ? 99 : start));
+                last = pct;
+            }
+        }
+    }
+    bm_charge_t c = {.start_pct = 30, .icc_ma = 200, .iterm_ma = 25, .cc_s = 3000, .cv_s = 0};
+    CHECK(bm_charge_percent(&c, &none, 100, 100) == 30);        /* a PMIC percentage that is full from the start */
+    CHECK(bm_charge_percent(&c, &none, -1, 50) == 30 && bm_charge_percent(&c, &none, 50, -1) == 30);   /* unreadable */
+    bm_pace_t p = {.full_s = 6000, .tail_s = 2000};
+    CHECK(bm_charge_percent(&c, &p, 20, 40) == 80);
+    c.held_s = 2000;                                            /* held back: the time says nothing */
+    CHECK(bm_charge_percent(&c, &p, 20, 40) == 30 + (int)(70 * 20 / 80.0 + 0.5));
+
+    /* which charges go into the pace */
+    bm_charge_t ok = {.start_pct = 10, .icc_ma = 200, .iterm_ma = 25, .cc_s = 3600, .cv_s = 2000};
+    bm_pace_t q = none;
+    CHECK(bm_pace_add(&q, &ok) && q.full_s > 4900 && q.full_s < 4950 && q.tail_s == 2000);
+    bm_pace_t was = q;
+    bm_charge_t no = ok;
+    no.start_pct = -1;
+    CHECK(!bm_pace_add(&q, &no));
+    no.start_pct = 71;
+    CHECK(!bm_pace_add(&q, &no));
+    no = ok;
+    no.held_s = 400;
+    CHECK(!bm_pace_add(&q, &no));
+    no = ok;
+    no.cv_s = 0;
+    CHECK(!bm_pace_add(&q, &no));
+    no = ok;
+    no.cc_s = 20;
+    no.cv_s = 30;
+    CHECK(!bm_pace_add(&q, &no) && memcmp(&q, &was, sizeof(q)) == 0);
+    ok.cc_s = 4000;                                             /* a little different: averaged */
+    CHECK(bm_pace_add(&q, &ok) && q.full_s > was.full_s + 200 && q.full_s < was.full_s + 250);
+    ok.cc_s = 12000;                                            /* another size: believed at once */
+    CHECK(bm_pace_add(&q, &ok) && q.full_s > 14000);
+}
+
 int main(void)
 {
     test_curve();
     test_capacity();
+    test_progress();
     test_full_run();
     test_points();
     printf("battery model: %d checks, %d failed\n", checks, fails);

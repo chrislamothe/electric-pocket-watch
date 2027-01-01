@@ -10,3 +10,4 @@ tests/host/test_ntp
 tests/host/test_battlog_run
 tests/host/test_battery_model
 tests/host/test_usb_link
+tests/host/test_tz

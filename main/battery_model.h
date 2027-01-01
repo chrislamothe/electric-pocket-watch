@@ -49,3 +49,21 @@ typedef struct {
 /* mAh the whole battery holds; 0 if the charge does not say (started too full or unknown, held back). The set
  * current is good to 20 % by the data sheet; charges of one battery at 200 and 400 mA agreed within 10 %. */
 int bm_capacity(const bm_charge_t *c);
+
+/* How full the battery is while it charges. Its voltage says nothing then (the charger lifts it by 0.1-0.4 V), and the
+ * PMIC's own percentage goes by a curve that is not this battery's: 31 % on the 1.75C's battery where half is left,
+ * 51 % on the 2.06's where a fifth is. So the percentage goes on from the one at the plug by the charge put in since,
+ * at the pace that the last full charge had; until there has been one, in step with the PMIC's percentage. */
+typedef struct {
+    uint32_t full_s;                            /* from empty to full at the set current, seconds; 0 = not known */
+    uint32_t tail_s;                            /* how long the current falls at the end */
+} bm_pace_t;
+
+#define BM_PACE_START_MAX_PCT 70                /* a charge that starts fuller says too little about the pace */
+
+/* A charge that ran to "done" goes into the pace; false if it does not say. */
+bool bm_pace_add(bm_pace_t *p, const bm_charge_t *c);
+
+/* gauge0, gauge: the PMIC's percentage at the plug and now. 0..99 (100 is for the charger's "done" to say), -1 if the
+ * start is not known. */
+int bm_charge_percent(const bm_charge_t *c, const bm_pace_t *p, int gauge0, int gauge);

@@ -374,12 +374,13 @@ void battlog_summary(char *buf, size_t len)
     int mv = axp_rest_mv();
     int g = axp_gauge_percent();
     bool usb = axp_vbus_good();
+    axp_charge_t cs = axp_charge_state();
     static const char *const CHG[] = {"idle", "charging", "discharging", "?"};
     size_t o = 0;
     if (mv > 0) {
-        o += snprintf(buf + o, len - o, "Battery %d.%02d V at rest = %d%% (gauge %d%%)\n%s, %s\n", mv / 1000,
-                      (mv % 1000) / 10, axp_mv_to_percent(mv), g, usb ? "USB power" : "on battery",
-                      CHG[axp_charge_state() & 3]);
+        o += snprintf(buf + o, len - o, "Battery %d%%: %d.%02d V %s (gauge %d%%)\n%s, %s\n", axp_display_percent(NULL),
+                      mv / 1000, (mv % 1000) / 10, !usb ? "at rest" : cs == AXP_CHG_CHARGING ? "while charging" : "on USB",
+                      g, usb ? "USB power" : "on battery", CHG[cs & 3]);
         o += battery_summary(buf + o, o < len ? len - o : 0);
     } else {
         o += snprintf(buf + o, len - o, "No battery reading\n");

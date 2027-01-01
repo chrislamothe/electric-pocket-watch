@@ -34,14 +34,16 @@ dials, screen off until you wake it, Wi-Fi only for setting the clock. Supported
 - **Knows its battery**: the percentage follows the battery that is attached. The watch learns its voltage curve
   from the last run from full to empty; until then it uses the curve of the battery the board comes with. A
   full charge from below 20 % also measures what the battery really holds, and Settings > System then shows
-  "About 130 of 230 mAh left". Both start again when the battery is changed.
+  "About 130 of 230 mAh left". While it charges the percentage goes by the charge put in, at the pace of the last
+  full charge. All of it starts again when the battery is changed.
 - **Charging**: plugging in turns the screen on (at once on a computer, within a minute on a charger if the
   watch was asleep), and it stays on while USB power is connected. After the normal screen-on time it dims to 20 %; a button press
   brightens it again (the first press of either button only brightens). BOOT turns it off as usual. Can be
   turned off in Display settings.
-- **Time sync over Wi-Fi**: at power-on, once a day while the screen is off or the watch charges (more often on the first day,
-  while the watch measures its own clock), and from Settings > Time > Sync now. It uses your saved
-  network, or at power-on and by hand an open network if allowed. Wi-Fi is off the rest of the time.
+- **Time sync over Wi-Fi**: at power-on, once a day while the screen is off or the watch charges (every 6 hours on the
+  1.75C, which has no clock chip; more often on the first day, while the watch measures its own clock), and from
+  Settings > Time > Sync now. It uses your saved network, or at power-on and by hand an open network if allowed.
+  Wi-Fi is off the rest of the time.
 - **Time zones**: 58 cities with their clock changes, or a fixed UTC offset (Settings > Time > Time zone).
 - **Settings on the watch**: double-press PWR; touch an item, or press PWR to move the highlight
   and hold it to select. Favorite faces, live Wi-Fi status, brightness, screen-on time, battery indicator,
@@ -134,7 +136,7 @@ Power off is in **Settings > System > Power off** (select twice).
   - **Time zone**: a region, then a city. Each city shows its time, so the right one is easy to tell.
   - **Set by hand**: hour, minute, day and month, up or down by one, and "Seconds :00 now" to select as another
     clock passes :00.
-  - **Daily sync** and **Auto-calibrate**: on by default. **Reset calibration**.
+  - **Auto sync** and **Auto-calibrate**: on by default. **Reset calibration**.
 - **Display**: brightness (20 / 40 / 60 / 80 / 100 %), screen-on time (5 / 10 / 20 / 30 s / always), on while
   charging (default on), battery indicator on/off.
 - **System**: version, battery (charge left, size in mAh, this run and the last), **Send log over USB**, **Power off** (select twice), **Restart**,
@@ -149,16 +151,16 @@ time in their PCF85063 (see Hardware). Four servers of `pool.ntp.org` are asked,
 measured and taken out, and answers that contradict each other are refused. That should place the time
 within a few hundredths of a second.
 
-- **When**: about 3 s after power-on, once a day while the screen is off or the watch charges, and with
-  **Sync now**.
+- **When**: about 3 s after power-on, once a day (1.75C: every 6 hours) while the screen is off or the watch
+  charges, and with **Sync now**.
 - **Learning**: every sync shows how far the watch had drifted, and it corrects for that from then on.
   A new watch syncs after 1, 2, 4... hours at first (6 hours on the boards with a clock chip) until it
   knows its own rate. Setting the time by hand teaches it too, more slowly.
 - **Networks**: the saved one, also if it is hidden. Without it, power-on and **Sync now** try up to three
-  open networks, if allowed; the daily sync does not. Networks with a login page (hotels, cafés)
+  open networks, if allowed; the automatic sync does not. Networks with a login page (hotels, cafés)
   usually block the time servers; the watch reports that and moves on.
-- **Expected accuracy** between syncs: a few seconds on the 1.75C, under a second on the boards with
-  a clock chip. [docs/TIMEKEEPING.md](docs/TIMEKEEPING.md) has the measurements.
+- **Expected accuracy** between syncs: about a second on the 1.75C in reach of its network, 2-4 seconds a day away
+  from it; under a second on the boards with a clock chip. [docs/TIMEKEEPING.md](docs/TIMEKEEPING.md) has the measurements.
 - **Time zone**: a new watch shows Los Angeles time until you pick another city. The choice stays through updates,
   restarts and battery changes. Without Wi-Fi, pick the zone first and set the time by hand after that: a new zone
   moves the time shown. The clock changes are built in (IANA time zone database 2026f), so a country that changes
@@ -264,16 +266,19 @@ docs/               timekeeping measurements and design, making a version stable
   400 mAh, holds about 230 (five charges between 180 and 260); the 1.75C's, stamped 500, about 545.
 - **Percentage**: with one curve for every battery (until 0.19.3) it was up to 30 points too high on the 1.75-B's
   battery and on a 500 mAh cell in the 2.06. The curve learned from one run was within 4 points on the next run
-  of the same battery. A battery of another make is off like that until its first run from full to empty.
+  of the same battery. A battery of another make is off like that until its first run from full to empty. While
+  charging, versions before 0.20.2 showed the AXP2101's own percentage, which jumped by up to 35 points at the plug.
+  Now nothing jumps; over nine charges from the logs the percentage was 1-6 points off on average once one full charge
+  had been seen, and up to 24 during that first one.
 - **USB while asleep**: USB power cannot wake any of the boards. Since 0.19.5 a computer can: it resets the USB data
   lines when it sees the watch, and that wakes it. If no computer answers, the watch leaves the bus and comes back,
   up to four times. A charger does neither, so the watch looks for USB power once a minute (every 30 s on the 1.75C).
-  Seen working on a 2.06 (Dec 28: found at the first try); the other two boards have not been tried yet.
+  Seen working on a 2.06 and a 1.75C (Dec 28 to 31: found within 2 s every time); the 1.75-B has not been tried yet.
 - **Not found by the computer** (0.16.3 to 0.19.4): plugged in with the screen off, those versions switch their USB
   pull-up off and never on again. Another cable, another port or a restart does not help, only cutting the power: hold
   PWR for about 8 seconds, then press it. To avoid it: BOOT first, then the cable.
 - **Screen-off power**: the display panel is in deep standby (its memory is lost; on wake it is reset,
-  re-initialised and redrawn before it lights, about 0.2 s), the touch, motion and audio chips are powered
+  re-initialised and redrawn before it lights, about 0.9 s), the touch, motion and audio chips are powered
   down or asleep, and the processor is in light sleep. Settings > System shows how much of the
   screen-off time it really slept, and any failed panel or touch power transitions.
 - **Logs**: Settings > System > Send log over USB prints the battery log (one record per 15 min, every
@@ -282,7 +287,7 @@ docs/               timekeeping measurements and design, making a version stable
 - **2.06**: the round dials are drawn 410 pixels wide with full-size numerals, so a few of them run into
   each other: the 5 and 7 (Railroad) and the VI (Roman) into the seconds dial, and on Calendar the windows
   cover the 11, 1 and 6.
-- Planned: time-zone setting, hinged-lid opening animation, alarm with chime.
+- Planned: hinged-lid opening animation, alarm with chime.
 
 ## License
 

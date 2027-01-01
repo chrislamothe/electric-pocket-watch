@@ -23,6 +23,7 @@ static const char *TAG = "battery";
 #define GAP_MAX_US  (300 * 1000000LL)       /* a restart, even with a new firmware, is over by then */
 #define CHARGES     5                       /* measurements kept; their median is the size */
 #define POINTS_MAX  2048                    /* one per battery record */
+#define SETTLE_US   (15 * 60 * 1000000LL)   /* unplugged: the cell's voltage takes this long to come down */
 
 /* ---------------------------------------------------------------- what is known (NVS "battery") */
 
@@ -46,6 +47,7 @@ static learned_t s_learned;                 /* last = 0: none */
 static charge_t s_ch[CHARGES];              /* the charges that told the size, oldest first */
 static int s_ch_n;
 static charge_t s_recent;                   /* the last one since the start, told or not: for the log */
+static bm_pace_t s_pace;                    /* how fast it charges: the percentage meanwhile */
 
 static void save(const char *key, const void *v, size_t n)
 {
@@ -65,7 +67,7 @@ static bool load(const char *key, void *v, size_t n)
 static void forget(uint32_t from)
 {
     static const bm_curve_t board = BOARD_BATTERY_CURVE;
-    if (s_learned.last || s_ch_n) {
+    if (s_learned.last || s_ch_n || s_pace.full_s) {
         ESP_LOGI(TAG, "the battery was changed: size and curve start again");
         evlog_add("bat_new", "", battery_mah(), 0);
     }
@@ -73,10 +75,12 @@ static void forget(uint32_t from)
     memset(&s_learned, 0, sizeof(s_learned));
     memset(s_ch, 0, sizeof(s_ch));
     s_ch_n = 0;
+    memset(&s_pace, 0, sizeof(s_pace));
     axp_set_curve(&board);
     save("from", &s_from, sizeof(s_from));
     save("curve", &s_learned, sizeof(s_learned));
     save("charges", s_ch, sizeof(s_ch));
+    save("pace", &s_pace, sizeof(s_pace));
 }
 
 int battery_mah(void)
@@ -122,12 +126,14 @@ static void learn_curve(void)
 
 /* ---------------------------------------------------------------- the size, from a charge */
 
-#define KEEP_MAGIC 0x42415431u
+#define KEEP_MAGIC 0x42415432u
 static RTC_NOINIT_ATTR struct {             /* the charge in progress: survives a restart, not a power loss */
     uint32_t magic;
     int64_t libc_us;
     int16_t start_mv;
     uint8_t phase;
+    int8_t gauge0;                          /* the PMIC's percentage when it began */
+    int8_t shown;                           /* percentage shown by now, -1 = not known */
     bm_charge_t c;
     uint32_t check;
 } s_keep;
@@ -136,6 +142,9 @@ static bool s_tracking;                     /* a charge is being followed */
 static bool s_usb;
 static int64_t s_last_us, s_next_us;
 static int s_rest_mv = -1;                  /* last reading on battery */
+static bool s_full;                         /* this cable has seen the charger's "done" */
+static int s_cap = -1;                      /* unplugged before that: charge left then, an upper limit while ... */
+static int64_t s_cap_until;                 /* ... the voltage still reads high */
 
 static int64_t libc_us(void)
 {
@@ -156,6 +165,16 @@ static void keep(void)
     s_keep.check = keep_check();
 }
 
+/* The percentage while it charges: never falls back, and 100 only when the charger says so. */
+static void show_progress(void)
+{
+    int pct = bm_charge_percent(&s_keep.c, &s_pace, s_keep.gauge0, axp_gauge_percent());
+    if (pct > s_keep.shown) {
+        s_keep.shown = (int8_t)pct;
+    }
+    axp_set_charge_percent(s_keep.shown);
+}
+
 /* A charge begins; start_mv: at rest before it, or -1. */
 static void start(int start_mv)
 {
@@ -163,12 +182,17 @@ static void start(int start_mv)
     axp_charger_t c;
     s_keep.phase = axp_charger(&c) ? c.phase : AXP_PH_STOPPED;
     s_keep.start_mv = (int16_t)start_mv;
-    s_keep.c.start_pct = (int16_t)(start_mv > 0 ? axp_mv_to_percent(start_mv) : -1);
+    int pct = start_mv > 0 ? axp_mv_to_percent(start_mv) : -1;
+    s_keep.c.start_pct = (int16_t)(s_cap >= 0 && pct > s_cap ? s_cap : pct);    /* plugged in again at once */
+    s_keep.gauge0 = (int8_t)axp_gauge_percent();
+    s_keep.shown = -1;
     s_keep.c.icc_ma = (int16_t)axp_charge_current_ma();
     s_keep.c.iterm_ma = (int16_t)axp_termination_ma();
     s_tracking = true;
     s_last_us = esp_timer_get_time();
     s_next_us = s_last_us + POLL_US;
+    s_full = false;
+    show_progress();
     keep();
     ESP_LOGI(TAG, "charge from %d%% (%d mV), %d mA down to %d mA", s_keep.c.start_pct, start_mv, s_keep.c.icc_ma,
              s_keep.c.iterm_ma);
@@ -196,6 +220,7 @@ static void count(axp_phase_t phase, int64_t us, bool held)
 static void finish(void)
 {
     s_tracking = false;
+    s_full = true;
     keep();
     charge_t c = {.utc = (uint32_t)(libc_us() / 1000000), .start_mv = s_keep.start_mv, .c = s_keep.c,
                   .mah = (int16_t)bm_capacity(&s_keep.c)};
@@ -212,6 +237,11 @@ static void finish(void)
         save("charges", s_ch, sizeof(s_ch));
         evlog_add("bat_mah", "", c.mah, c.c.start_pct);
     }
+    if (bm_pace_add(&s_pace, &c.c)) {
+        ESP_LOGI(TAG, "charges from empty to full in %lu min at the set current, tail %lu min",
+                 (unsigned long)(s_pace.full_s / 60), (unsigned long)(s_pace.tail_s / 60));
+        save("pace", &s_pace, sizeof(s_pace));
+    }
     learn_curve();                          /* the run before this charge may have been a full one */
 }
 
@@ -219,12 +249,20 @@ void battery_poll(bool usb)
 {
     static int gone;
     if (!usb) {
+        int64_t now = esp_timer_get_time();
         if (s_usb) {
             s_usb = false;
+            s_cap = s_tracking ? s_keep.shown : -1;
+            s_cap_until = now + SETTLE_US;
+            axp_set_rest_limit(s_cap);
+            axp_set_charge_percent(-1);
             if (s_tracking) {
-                s_tracking = false;         /* unplugged before "done": says nothing */
+                s_tracking = false;         /* unplugged before "done": says nothing about the size */
                 keep();
             }
+        } else if (s_cap >= 0 && now >= s_cap_until) {
+            s_cap = -1;
+            axp_set_rest_limit(-1);
         }
         s_rest_mv = axp_rest_mv();
         return;
@@ -246,7 +284,8 @@ void battery_poll(bool usb)
     }
     if (!c.battery) {                       /* taken out with the cable in */
         if (++gone == 3) {
-            s_tracking = false;
+            s_tracking = s_full = false;
+            axp_set_charge_percent(-1);
             keep();
             forget(battlog_seq());
         }
@@ -254,6 +293,7 @@ void battery_poll(bool usb)
     }
     gone = 0;
     if (!s_tracking) {
+        axp_set_charge_percent(s_full || c.phase == AXP_PH_DONE ? 100 : -1);     /* topped up now and then: full */
         return;
     }
     count((axp_phase_t)s_keep.phase, now - s_last_us, c.held);
@@ -263,7 +303,13 @@ void battery_poll(bool usb)
     s_keep.phase = (uint8_t)c.phase;
     if (done) {
         finish();
+        axp_set_charge_percent(100);
     } else {
+        if (c.phase == AXP_PH_DONE) {       /* was full when it was plugged in */
+            axp_set_charge_percent(100);
+        } else {
+            show_progress();
+        }
         keep();
     }
 }
@@ -279,6 +325,7 @@ static void resume(void)
         s_tracking = true;
         s_last_us = esp_timer_get_time() - gap;
         s_next_us = 0;
+        axp_set_charge_percent(s_keep.shown);
         ESP_LOGI(TAG, "charge goes on after the restart (%.0f s)", gap / 1e6);
         return;
     }
@@ -303,6 +350,7 @@ void battery_init(void)
     } else {
         memset(&s_learned, 0, sizeof(s_learned));
     }
+    load("pace", &s_pace, sizeof(s_pace));
     if (load("charges", s_ch, sizeof(s_ch))) {
         while (s_ch_n < CHARGES && s_ch[s_ch_n].c.icc_ma) {
             s_ch_n++;
@@ -350,7 +398,9 @@ void battery_dump(void)
     for (int i = 0; i < BM_POINTS; i++) {
         printf(",%d", c->mv[i]);
     }
-    printf("\nBATTCAP,what,utc,start_mv,start_pct,icc_ma,iterm_ma,cc_s,cv_s,held_s,mah\n");
+    printf("\nBATTPACE,full_s=%lu,tail_s=%lu,shown=%d\n", (unsigned long)s_pace.full_s, (unsigned long)s_pace.tail_s,
+           s_tracking ? s_keep.shown : -1);
+    printf("BATTCAP,what,utc,start_mv,start_pct,icc_ma,iterm_ma,cc_s,cv_s,held_s,mah\n");
     for (int i = 0; i < s_ch_n; i++) {
         dump_charge("charge", s_ch[i].utc, s_ch[i].start_mv, &s_ch[i].c, s_ch[i].mah);
     }

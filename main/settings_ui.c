@@ -16,7 +16,7 @@
  *             │             ├─ Sync now
  *             │             ├─ Time zone ── region ── city (its time is shown), or a fixed UTC offset
  *             │             ├─ Set by hand ── +-1 hour / minute, seconds to :00 now, +-1 day / month
- *             │             ├─ Daily sync: On/Off - saved network, screen off or charging
+ *             │             ├─ Auto sync: On/Off - once a day (1.75C: every 6 h), saved network, screen off or charging
  *             │             ├─ Auto-calibrate: On/Off, Reset calibration (1.75C: sleep clock; RTC boards: RTC trim)
  *             ├─ Display ───┬─ Brightness: 20..100 %
  *             │             ├─ Screen on: 5/10/20/30 s / always
@@ -878,13 +878,14 @@ static void build_time(void)
     zone_text(txt, sizeof(txt));
     item2(s_list, "Time zone", txt, COL_DIM, on_to_regions, NULL);
     item(s_list, "Set by hand", on_to_settime, NULL);
-    item_on_off(s_list, "Daily sync", settings_get_int("auto_sync", CLOCK_AUTO_SYNC_DEFAULT), on_auto_sync);
+    item_on_off(s_list, "Auto sync", settings_get_int("auto_sync", CLOCK_AUTO_SYNC_DEFAULT), on_auto_sync);
     /* 1.75C: the sleep-clock calibration; RTC boards: the RTC trim (0.18) */
     item_on_off(s_list, "Auto-calibrate", settings_get_int("auto_cal", CLOCK_AUTO_CAL_DEFAULT), on_auto_cal);
     item(s_list, "Reset calibration", on_cal_reset, NULL);
     item(s_list, "Back", on_to_main, NULL);
     if (!note) {
-        set_status("Daily sync: saved network, screen off or charging");
+        set_status(clock_auto_sync_hours() == 24 ? "Auto sync: once a day, saved network"
+                                                 : "Auto sync: every 6 hours, saved network");
     }
 }
 

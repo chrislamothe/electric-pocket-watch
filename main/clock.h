@@ -38,10 +38,10 @@
  * predicts the newest interval better (held-out test). On RTC boards it sets the RTC's trim instead, and
  * takes it back if the chip turns out not to follow it.
  *
- * BACKGROUND SYNC. "Daily sync" setting, on by default, every board: saved network only (never open
- * networks), only with the screen off or dimmed on the charger; more often at first, until the watch
- * knows its own rate. Every sync is a recorded reference (history), so it measures the drift rather than
- * hiding it.
+ * BACKGROUND SYNC. "Auto sync" setting, on by default, every board: once a day with a clock chip, every 6 hours
+ * without (1.75C); saved network only (never open networks), only with the screen off or dimmed on the charger;
+ * more often at first, until the watch knows its own rate. Every sync is a recorded reference (history), so it
+ * measures the drift rather than hiding it.
  */
 
 #define CLOCK_AUTO_SYNC_DEFAULT 1
@@ -88,8 +88,11 @@ void clock_rtc_hold(bool hold);
 /* Longest light sleep the clock allows from now (sleep cap, scheduled sync). The caller must run
  * clock_background() after each wake: an overdue sync that never starts caps every sleep at zero. */
 uint64_t clock_us_until_due(void);
-/* Screen-off housekeeping after a wake: starts the daily sync when it is on and due. */
+/* Screen-off housekeeping after a wake: starts the automatic sync when it is on and due. */
 void clock_background(void);
+int clock_auto_sync_hours(void);        /* how far apart they are once the watch knows its rate */
+/* A reading of the temperature while asleep (0.1 C, INT16_MIN = none): the history keeps the mean of each interval. */
+void clock_note_temp(int16_t c10);
 
 /* Manual setting (Settings > Time). Non-blocking; the RTC is written by the service shortly after.
  * shift: move the time by whole units (hours, minutes, days); when UNSET it starts from the

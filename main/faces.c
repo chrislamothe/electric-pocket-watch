@@ -89,19 +89,12 @@ static void batt_refresh(bool force)
         return;
     }
     s_batt_next_us = now + BATT_PERIOD_US;
-    /* On USB the board runs from VBUS, so a live reading is fine (it reads high while charging:
-     * the charger raises the cell voltage). "Charge complete" from the PMIC shows a full ring. */
-    bool usb = axp_vbus_good();
-    axp_charge_t cs = usb ? axp_charge_state() : AXP_CHG_DISCHARGING;
-    if (usb) {
-        axp_rest_update();
+    if (axp_vbus_good()) {
+        axp_rest_update();                              /* the board runs from VBUS: a live reading is fine */
     }
-    s_batt_chg = usb && cs == AXP_CHG_CHARGING;
-    bool by_gauge = false;
-    int pct = axp_display_percent(&by_gauge);           /* gauge while charging: the voltage reads high */
-    if (usb && cs == AXP_CHG_STANDBY && pct >= 0) {
-        pct = 100;
-    }
+    bool chg = false;
+    int pct = axp_display_percent(&chg);                /* 100 on USB once the charger is done: a full ring */
+    s_batt_chg = chg;
     int lit = 0;
     if (settings_get_int("batt_ring", 1) && pct >= 0) {
         lit = (pct * BATT_SEGMENTS + 99) / 100;         /* any charge in a segment lights it */
@@ -117,8 +110,7 @@ static void batt_refresh(bool force)
         }
     }
     if (lit != s_batt_lit) {
-        ESP_LOGI(TAG, "battery indicator %d/12 (%d%% %s, %d mV%s)", lit, pct, by_gauge ? "by gauge" : "by voltage", axp_rest_mv(),
-                 s_batt_chg ? ", charging" : "");
+        ESP_LOGI(TAG, "battery indicator %d/12 (%d%%, %d mV%s)", lit, pct, axp_rest_mv(), chg ? ", charging" : "");
     }
     s_batt_lit = lit;
     for (int i = 0; i < BATT_SEGMENTS; i++) {

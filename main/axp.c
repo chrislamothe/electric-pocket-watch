@@ -222,6 +222,10 @@ void axp_irq_quiet(void)
 }
 
 static int s_rest_mv = -1;
+static volatile int s_rest_limit = -1, s_charge_pct = -1;
+
+void axp_set_rest_limit(int pct) { s_rest_limit = pct; }
+void axp_set_charge_percent(int pct) { s_charge_pct = pct; }
 
 void axp_rest_update(void)
 {
@@ -245,20 +249,28 @@ int axp_rest_mv(void)
 
 int axp_rest_percent(void)
 {
-    int mv = axp_rest_mv();
-    return mv > 0 ? axp_mv_to_percent(mv) : -1;
+    int mv = axp_rest_mv(), lim = s_rest_limit;
+    int pct = mv > 0 ? axp_mv_to_percent(mv) : -1;
+    return lim >= 0 && pct > lim ? lim : pct;
 }
 
 int axp_display_percent(bool *charging)
 {
-    bool chg = axp_vbus_good() && axp_charge_state() == AXP_CHG_CHARGING;
+    bool usb = axp_vbus_good();
+    axp_charge_t cs = usb ? axp_charge_state() : AXP_CHG_DISCHARGING;
     if (charging) {
-        *charging = chg;
+        *charging = cs == AXP_CHG_CHARGING;
     }
-    if (chg) {
-        int g = axp_gauge_percent();
-        if (g >= 0) {
-            return g;
+    int pct = s_charge_pct;
+    if (usb && battery_present()) {
+        if (pct >= 0) {
+            return pct;
+        }
+        if (cs == AXP_CHG_STANDBY) {
+            return 100;
+        }
+        if (cs == AXP_CHG_CHARGING && (pct = axp_gauge_percent()) >= 0) {
+            return pct;
         }
     }
     return axp_rest_percent();
@@ -289,19 +301,24 @@ void axp_power_off(void)
  * The PMIC's own die, near but not inside the ESP32: a coarse ambient proxy. */
 int16_t axp_die_temp_c10(void)
 {
-    uint8_t en = 0, h = 0, l = 0;
-    if (!s_axp || i2c_reg_read(s_axp, 0x30, &en, 1) != ESP_OK) {
+    uint8_t en = 0, h = 0, l = 0, h2 = 0;
+    if (!rd(0x30, &en)) {
         return INT16_MIN;
     }
     if (!(en & 0x10)) {
         i2c_reg_write(s_axp, 0x30, en | 0x10);
         vTaskDelay(pdMS_TO_TICKS(20));
     }
-    if (i2c_reg_read(s_axp, 0x3C, &h, 1) != ESP_OK || i2c_reg_read(s_axp, 0x3D, &l, 1) != ESP_OK) {
-        return INT16_MIN;
+    bool ok = rd(0x3C, &h) && rd(0x3D, &l) && rd(0x3C, &h2);
+    if (ok && h != h2) {                                    /* between two conversions, as in vbat_once() */
+        ok = rd(0x3D, &l);
     }
-    int raw = ((h & 0x3F) << 8) | l;
-    return (int16_t)(220 + (7274 - raw) / 2);
+    if (!(en & 0x10)) {
+        i2c_reg_write(s_axp, 0x30, en);                     /* off again: nothing else needs it */
+    }
+    int raw = ((h2 & 0x3F) << 8) | l;
+    int c10 = 220 + (7274 - raw) / 2;
+    return ok && c10 > -400 && c10 < 1250 ? (int16_t)c10 : INT16_MIN;
 }
 
 /* Charger settings are written at every boot, so a PMIC that lost power (it then starts from its own

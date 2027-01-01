@@ -36,7 +36,7 @@
 #define CM_QUALIFY_PASSES       2
 #define CM_FIT_MAX_OBS          4                   /* newest intervals used for a candidate fit: days, not weeks */
 #define CM_MIN_SD_PPB           10000               /* a stored record below this is not valid */
-#define CM_FIT_MIN_SD_PPB       25000               /* the rate moves this much from day to day (docs/TIMEKEEPING.md) */
+#define CM_FIT_MIN_SD_PPB       35000               /* the rate moves this much with the temperature (docs/TIMEKEEPING.md) */
 #define CM_FIT_ONE_SD_PPB       60000               /* fitted from a single interval */
 #define CM_MAX_SD_PPB           300000
 #define CM_DEGRADED_US          (60LL * 1000000)    /* shown as approximate above this uncertainty */
