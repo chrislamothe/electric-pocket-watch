@@ -162,6 +162,8 @@ static void draw_moon(float phase)
     float r = MOON_D / 2.0f;
     float k = cosf(2.0f * (float)M_PI * phase);
     lv_canvas_fill_bg(s_moon, lv_color_black(), LV_OPA_TRANSP);
+    /* Straight into the buffer: after every lv_canvas_set_px() LVGL 9.5 goes through all objects of the face in
+     * search of blurred ones, which made the first look of a day 1.1 s late. */
     for (int py = 0; py < MOON_D; py++) {
         float y = (py + 0.5f - r) / r;
         float w = 1.0f - y * y;
@@ -169,6 +171,7 @@ static void draw_moon(float phase)
             continue;
         }
         w = sqrtf(w);
+        lv_color32_t *row = lv_draw_buf_goto_xy(&s_moon_buf, 0, (uint32_t)py);
         for (int px = 0; px < MOON_D; px++) {
             float x = (px + 0.5f - r) / r;
             float d2 = x * x + y * y;
@@ -178,9 +181,10 @@ static void draw_moon(float phase)
             bool on = phase <= 0.5f ? (x > w * k) : (x < -w * k);
             /* soft 1 px edge on the limb */
             lv_opa_t opa = d2 > 0.94f ? LV_OPA_70 : LV_OPA_COVER;
-            lv_canvas_set_px(s_moon, px, py, on ? lit : dark, opa);
+            row[px] = lv_color_to_32(on ? lit : dark, opa);
         }
     }
+    lv_obj_invalidate(s_moon);
 }
 
 /* ---------------------------------------------------------------- face */
